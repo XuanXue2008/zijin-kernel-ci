@@ -1,0 +1,139 @@
+name: Build zijin kernel
+
+# Xiaomi Civi 1S (zijin) / MiCode zijin-s-oss / Linux 5.4.86 CAF qGKI
+# 手动触发，或修改 workflow 自身时自动跑。
+
+on:
+  workflow_dispatch:
+    inputs:
+      fragment:
+        description: "Vendor config fragment path"
+        required: false
+        default: "arch/arm64/configs/vendor/zijin_QGKI.config"
+      build_modules:
+        description: "Also build modules (techpack audio/camera/display)"
+        type: boolean
+        required: false
+        default: true
+      keep_going:
+        description: "Pass KCFLAGS=-Wno-error (use if a warning trips -Werror)"
+        type: boolean
+        required: false
+        default: false
+  push:
+    paths:
+      - ".github/workflows/**"
+      - "scripts/**"
+
+concurrency:
+  group: zijin-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KERNEL_REPO: https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git
+  KERNEL_BRANCH: zijin-s-oss
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+
+    steps:
+      - name: Checkout CI repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev libelf-dev \
+            libncurses-dev device-tree-compiler cpio rsync kmod \
+            python3 python-is-python3 zip unzip xz-utils zstd lz4 \
+            dwarves zlib1g-dev libyaml-dev perl curl git
+          echo "--- versions ---"
+          make --version | head -1
+          python3 --version
+
+      - name: Cache toolchain
+        id: cache-tc
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: proton-clang-r12-v1
+
+      - name: Fetch proton-clang (clang 12.0.5)
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p toolchain
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/proton-clang
+          rm -rf toolchain/proton-clang/.git
+
+      - name: Verify toolchain
+        run: |
+          export PATH="$PWD/toolchain/proton-clang/bin:$PATH"
+          chmod -R +x toolchain/proton-clang/bin || true
+          clang --version | head -2
+          aarch64-linux-gnu-ld --version | head -1
+
+      - name: Clone kernel source
+        run: |
+          git clone --depth=1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
+          cd kernel
+          echo "head: $(git rev-parse --short HEAD)"
+          echo "kernelversion: $(make -s kernelversion 2>/dev/null || echo unknown)"
+          ls arch/arm64/configs/vendor/ | grep -i zijin
+
+      - name: Build
+        run: |
+          set -o pipefail
+          export TOOLCHAIN_BIN="$PWD/toolchain/proton-clang/bin"
+          export FRAGMENT="${{ github.event.inputs.fragment || 'arch/arm64/configs/vendor/zijin_QGKI.config' }}"
+          export BUILD_MODULES="${{ github.event.inputs.build_modules == 'false' && '0' || '1' }}"
+          if [ "${{ github.event.inputs.keep_going }}" = "true" ]; then
+            export KCFLAGS="-Wno-error"
+          fi
+          bash scripts/build.sh 2>&1 | tee dist-build.log
+
+      - name: Upload artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zijin-kernel-${{ github.run_number }}
+          path: |
+            dist/Image
+            dist/Image.gz
+            dist/kernel.config
+            dist/System.map
+            dist/vmlinux
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zijin-failure-logs-${{ github.run_number }}
+          path: |
+            dist/*.log
+            dist-build.log
+            kernel/out/.config
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Show error tail
+        if: failure()
+        run: |
+          echo "===== build-image.log (tail 120) ====="
+          tail -120 dist/build-image.log 2>/dev/null || true
+          echo "===== build-modules.log (tail 120) ====="
+          tail -120 dist/build-modules.log 2>/dev/null || true

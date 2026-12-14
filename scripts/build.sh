@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Xiaomi Civi 1S (zijin) - Linux 5.4.86 CAF qGKI kernel build driver
+# Source : MiCode/Xiaomi_Kernel_OpenSource @ zijin-s-oss
+# Base   : LA.UM.9.14.r1-18300.05-LAHAINA.QSSI12.0-1 (SM7325 / yupik, lahaina family)
+#
+# Notes that matter:
+#   * This tree is qGKI, NOT a plain defconfig tree. The real entry point is
+#     gki_defconfig + arch/arm64/configs/vendor/zijin_QGKI.config merged as a
+#     fragment. Running `make zijin_defconfig` does not exist and will fail.
+#   * ACK's build/build.sh is absent from MiCode's tree, so build.config.*
+#     cannot be used. We drive make directly.
+#   * techpack/{audio,camera,display,dataipa,video} IS present -> modules build.
+# =============================================================================
+set -euo pipefail
+
+KERNEL_DIR="${KERNEL_DIR:-${GITHUB_WORKSPACE:-$PWD}/kernel}"
+OUT_DIR="${OUT_DIR:-out}"
+DIST_DIR="${DIST_DIR:-dist}"
+DEFCONFIG="${DEFCONFIG:-gki_defconfig}"
+FRAGMENT="${FRAGMENT:-arch/arm64/configs/vendor/zijin_QGKI.config}"
+JOBS="${JOBS:-$(nproc)}"
+TOOLCHAIN_BIN="${TOOLCHAIN_BIN:-}"
+BUILD_MODULES="${BUILD_MODULES:-1}"
+
+export ARCH=arm64
+export SUBARCH=arm64
+export KBUILD_BUILD_USER="${KBUILD_BUILD_USER:-zijin-ci}"
+export KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST:-github-actions}"
+export KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION:-1}"
+export LC_ALL=C
+
+log() { printf '\n\033[1;36m[%s] %s\033[0m\n' "$(date -u +%H:%M:%S)" "$*"; }
+die() { printf '\n\033[1;31m[FATAL] %s\033[0m\n' "$*" >&2; exit 1; }
+
+# --- toolchain --------------------------------------------------------------
+if [ -n "${TOOLCHAIN_BIN}" ]; then
+  export PATH="${TOOLCHAIN_BIN}:${PATH}"
+fi
+
+command -v clang >/dev/null 2>&1 || die "clang not found in PATH (set TOOLCHAIN_BIN)"
+command -v aarch64-linux-gnu-gcc >/dev/null 2>&1 \
+  || die "aarch64-linux-gnu-{gcc,ld,as} not found (need binutils/GCC for 5.4)"
+
+log "clang  : $(clang --version | head -1)"
+log "gcc    : $(aarch64-linux-gnu-gcc --version 2>/dev/null | head -1 || echo n/a)"
+log "make   : $(make --version | head -1)"
+
+[ -d "${KERNEL_DIR}" ] || die "kernel source dir missing: ${KERNEL_DIR}"
+cd "${KERNEL_DIR}"
+[ -f "${FRAGMENT}" ] || die "fragment missing: ${FRAGMENT}"
+log "kernel : $(make kernelversion 2>/dev/null) @ $(git rev-parse --short HEAD 2>/dev/null || echo tarball)"
+
+# 5.4 does not understand LLVM=1; pass tools explicitly.
+MAKE_ARGS=(
+  ARCH=arm64
+  O="${OUT_DIR}"
+  CC=clang
+  CROSS_COMPILE=aarch64-linux-gnu-
+  CLANG_TRIPLE=aarch64-linux-gnu-
+  LD=ld.lld
+  AR=llvm-ar
+  NM=llvm-nm
+  OBJCOPY=llvm-objcopy
+  OBJDUMP=llvm-objdump
+  READELF=llvm-readelf
+  STRIP=llvm-strip
+)
+
+rm -rf "${OUT_DIR}"
+mkdir -p "${OUT_DIR}" "${DIST_DIR}"
+
+# --- 1. base config ---------------------------------------------------------
+log "stage 1/4: ${DEFCONFIG}"
+make "${MAKE_ARGS[@]}" "${DEFCONFIG}"
+
+# --- 2. merge vendor fragment ----------------------------------------------
+log "stage 2/4: merge ${FRAGMENT}"
+scripts/kconfig/merge_config.sh -m -O "${OUT_DIR}" \
+  "${OUT_DIR}/.config" "${FRAGMENT}"
+
+log "stage 2b/4: olddefconfig"
+make "${MAKE_ARGS[@]}" olddefconfig
+
+# Sanity: prove the fragment actually landed, otherwise we silently build GKI-only.
+grep -q '^CONFIG_QCOM_LLCC_PERFMON' "${OUT_DIR}/.config" \
+  || log "WARN: vendor fragment markers not found in .config - merged config may be degenerate"
+printf '  CONFIG_LOCALVERSION=%s\n' "$(grep -m1 '^CONFIG_LOCALVERSION=' "${OUT_DIR}/.config" || echo '(unset)')"
+
+# --- 3. kernel image --------------------------------------------------------
+log "stage 3/4: Image (-j${JOBS})"
+set -o pipefail
+make "${MAKE_ARGS[@]}" -j"${JOBS}" Image 2>&1 | tee "${DIST_DIR}/build-image.log"
+
+# --- 4. modules (techpack audio/camera/display) ----------------------------
+if [ "${BUILD_MODULES}" = "1" ]; then
+  log "stage 4/4: modules (-j${JOBS})"
+  make "${MAKE_ARGS[@]}" -j"${JOBS}" modules 2>&1 | tee "${DIST_DIR}/build-modules.log"
+else
+  log "stage 4/4: modules skipped (BUILD_MODULES=0)"
+fi
+
+# --- collect ---------------------------------------------------------------
+log "collecting artifacts"
+cp -v "${OUT_DIR}/arch/arm64/boot/Image" "${DIST_DIR}/" 2>/dev/null || die "Image not produced"
+[ -f "${OUT_DIR}/arch/arm64/boot/Image.gz" ] && cp -v "${OUT_DIR}/arch/arm64/boot/Image.gz" "${DIST_DIR}/" || true
+cp -v "${OUT_DIR}/.config" "${DIST_DIR}/kernel.config"
+[ -f "${OUT_DIR}/System.map" ] && cp -v "${OUT_DIR}/System.map" "${DIST_DIR}/" || true
+[ -f "${OUT_DIR}/vmlinux" ] && cp -v "${OUT_DIR}/vmlinux" "${DIST_DIR}/" || true
+
+log "DONE - artifacts:"
+ls -lh "${DIST_DIR}"
