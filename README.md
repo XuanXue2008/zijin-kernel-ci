@@ -24,10 +24,22 @@
 3. **5.4 内核不认识 `LLVM=1`。** 那是 5.10+ 的写法。必须显式传 `CC=clang CROSS_COMPILE=aarch64-linux-gnu-`
    以及各 `llvm-*` 工具。
 
-## 工具链
+## 工具链（两边分工，别混）
 
-`proton-clang`（clang 12.0.5 + binutils），匹配 5.4 CAF 内核的时代。5.4 仍需一套 GNU 交叉工具链来生成
-部分 libgcc / 汇编产物，proton-clang 自带 `aarch64-linux-gnu-*` wrapper，无需另装 GCC。
+| 角色 | 来源 | 用途 |
+|---|---|---|
+| `CC` | `proton-clang/bin/clang`（clang 12.0.5，**绝对路径**） | 编译所有 C 代码 |
+| `CROSS_COMPILE` | `apt: gcc-aarch64-linux-gnu` 的 `/usr/bin/aarch64-linux-gnu-*` | ld / ar / nm / objcopy / libgcc |
+
+**不要把 `proton-clang/bin` 加进 PATH。** 它带 `aarch64-linux-gnu-ld`、`-ar` 等符号链接指向 lld/llvm，
+一旦进 PATH 就会顶掉 GNU ld，链接阶段会出难查的错误。脚本因此用绝对路径指定 clang，PATH 只留 `/usr/bin`。
+
+## 已踩过的坑
+
+| # | 现象 | 根因 | 修法 |
+|---|---|---|---|
+| 1 | Build 2 分钟就挂，`aarch64-linux-gnu-gcc not found` | proton-clang 不含 GCC，只含 LLVM + ld 软链 | apt 装 `gcc-aarch64-linux-gnu`，clang 走绝对路径 |
+
 
 ## 用法
 

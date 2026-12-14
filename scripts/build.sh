@@ -34,15 +34,21 @@ log() { printf '\n\033[1;36m[%s] %s\033[0m\n' "$(date -u +%H:%M:%S)" "$*"; }
 die() { printf '\n\033[1;31m[FATAL] %s\033[0m\n' "$*" >&2; exit 1; }
 
 # --- toolchain --------------------------------------------------------------
-if [ -n "${TOOLCHAIN_BIN}" ]; then
-  export PATH="${TOOLCHAIN_BIN}:${PATH}"
+# Deliberate split: clang comes from the LLVM toolchain (absolute path, NOT added
+# to PATH), every ELF/binutils tool comes from the distro GNU cross toolchain.
+# proton-clang ships aarch64-linux-gnu-ld/ar symlinks pointing at lld/llvm-*;
+# if its bin/ dir were on PATH those would shadow GNU ld and links would break.
+CLANG="${CLANG:-}"
+if [ -z "${CLANG}" ] && [ -n "${TOOLCHAIN_BIN}" ] && [ -x "${TOOLCHAIN_BIN}/clang" ]; then
+  CLANG="${TOOLCHAIN_BIN}/clang"
 fi
-
-command -v clang >/dev/null 2>&1 || die "clang not found in PATH (set TOOLCHAIN_BIN)"
+CLANG="${CLANG:-clang}"
+[ -x "${CLANG}" ] || command -v "${CLANG}" >/dev/null 2>&1 \
+  || die "clang not found (CLANG=${CLANG})"
 command -v aarch64-linux-gnu-gcc >/dev/null 2>&1 \
-  || die "aarch64-linux-gnu-{gcc,ld,as} not found (need binutils/GCC for 5.4)"
+  || die "aarch64-linux-gnu-gcc missing - install gcc-aarch64-linux-gnu (5.4 needs real GNU cross)"
 
-log "clang  : $(clang --version | head -1)"
+log "clang  : $("${CLANG}" --version | head -1)"
 log "gcc    : $(aarch64-linux-gnu-gcc --version 2>/dev/null | head -1 || echo n/a)"
 log "make   : $(make --version | head -1)"
 
@@ -51,20 +57,14 @@ cd "${KERNEL_DIR}"
 [ -f "${FRAGMENT}" ] || die "fragment missing: ${FRAGMENT}"
 log "kernel : $(make kernelversion 2>/dev/null) @ $(git rev-parse --short HEAD 2>/dev/null || echo tarball)"
 
-# 5.4 does not understand LLVM=1; pass tools explicitly.
+# 5.4 does not understand LLVM=1; and we intentionally let Kbuild derive
+# ld/ar/nm/objcopy from CROSS_COMPILE so GNU binutils handles the ELF side.
 MAKE_ARGS=(
   ARCH=arm64
   O="${OUT_DIR}"
-  CC=clang
+  CC="${CLANG}"
   CROSS_COMPILE=aarch64-linux-gnu-
   CLANG_TRIPLE=aarch64-linux-gnu-
-  LD=ld.lld
-  AR=llvm-ar
-  NM=llvm-nm
-  OBJCOPY=llvm-objcopy
-  OBJDUMP=llvm-objdump
-  READELF=llvm-readelf
-  STRIP=llvm-strip
 )
 
 rm -rf "${OUT_DIR}"
