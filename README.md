@@ -28,7 +28,7 @@
 
 | 角色 | 来源 | 用途 |
 |---|---|---|
-| `CC` | `proton-clang/bin/clang`（clang 12.0.5，**绝对路径**） | 编译所有 C 代码 |
+| `CC` | `proton-clang/bin/clang`（实测 **clang 13.0.0**，**绝对路径**） | 编译所有 C 代码 |
 | `CROSS_COMPILE` | `apt: gcc-aarch64-linux-gnu` 的 `/usr/bin/aarch64-linux-gnu-*` | ld / ar / nm / objcopy / libgcc |
 
 **不要把 `proton-clang/bin` 加进 PATH。** 它带 `aarch64-linux-gnu-ld`、`-ar` 等符号链接指向 lld/llvm，
@@ -39,6 +39,9 @@
 | # | 现象 | 根因 | 修法 |
 |---|---|---|---|
 | 1 | Build 2 分钟就挂，`aarch64-linux-gnu-gcc not found` | proton-clang 不含 GCC，只含 LLVM + ld 软链 | apt 装 `gcc-aarch64-linux-gnu`，clang 走绝对路径 |
+| 2 | `coresight-byte-cntr.c:642: too few arguments to function call, expected 3, have 2` | 小米树里 `usb_qdss.h` 的声明是 `(c, n_wr, n_rd)`，但调用只传了 2 个；两个文件改动不同步，官方没编过这一支 | 脚本 stage 0 里 sed 补齐第三个参数，幂等 |
+
+坑 #2 值得记一笔：它说明 MiCode 这个分支**不是一个可编译快照**。后续大概率还会撞到同类"声明/调用漂移"，脚本的 stage 0 就是给这类补丁预留的位置。
 
 
 ## 用法

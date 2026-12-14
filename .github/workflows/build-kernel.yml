@@ -72,7 +72,7 @@ jobs:
           path: toolchain
           key: proton-clang-r12-v1
 
-      - name: Fetch proton-clang (clang 12.0.5)
+      - name: Fetch proton-clang (clang 13.0.0)
         if: steps.cache-tc.outputs.cache-hit != 'true'
         run: |
           mkdir -p toolchain
