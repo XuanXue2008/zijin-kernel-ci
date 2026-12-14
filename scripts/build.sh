@@ -18,7 +18,11 @@ KERNEL_DIR="${KERNEL_DIR:-${GITHUB_WORKSPACE:-$PWD}/kernel}"
 OUT_DIR="${OUT_DIR:-out}"
 DIST_DIR="${DIST_DIR:-dist}"
 DEFCONFIG="${DEFCONFIG:-gki_defconfig}"
-FRAGMENT="${FRAGMENT:-arch/arm64/configs/vendor/zijin_QGKI.config}"
+# Official merge order (scripts/gki/generate_defconfig.sh):
+#   gki_defconfig -> <soc>_GKI.config -> <soc>_QGKI.config -> debug.config
+# Skipping <soc>_GKI.config drops QCOM_SMEM / QTI_TEE / PINCTRL core services and
+# vmlinux then fails with undefined references from sdhci-msm, tz_log, adreno.
+FRAGMENTS="${FRAGMENTS:-arch/arm64/configs/vendor/zijin_GKI.config arch/arm64/configs/vendor/zijin_QGKI.config}"
 JOBS="${JOBS:-$(nproc)}"
 TOOLCHAIN_BIN="${TOOLCHAIN_BIN:-}"
 BUILD_MODULES="${BUILD_MODULES:-1}"
@@ -54,7 +58,9 @@ log "make   : $(make --version | head -1)"
 
 [ -d "${KERNEL_DIR}" ] || die "kernel source dir missing: ${KERNEL_DIR}"
 cd "${KERNEL_DIR}"
-[ -f "${FRAGMENT}" ] || die "fragment missing: ${FRAGMENT}"
+for _f in ${FRAGMENTS}; do
+  [ -f "${_f}" ] || die "fragment missing: ${_f}"
+done
 log "kernel : $(make kernelversion 2>/dev/null) @ $(git rev-parse --short HEAD 2>/dev/null || echo tarball)"
 
 # --- 0. known breakage in the OSS drop --------------------------------------
@@ -88,9 +94,10 @@ log "stage 1/4: ${DEFCONFIG}"
 make "${MAKE_ARGS[@]}" "${DEFCONFIG}"
 
 # --- 2. merge vendor fragment ----------------------------------------------
-log "stage 2/4: merge ${FRAGMENT}"
+log "stage 2/4: merge ${FRAGMENTS}"
+# shellcheck disable=SC2086
 scripts/kconfig/merge_config.sh -m -O "${OUT_DIR}" \
-  "${OUT_DIR}/.config" "${FRAGMENT}"
+  "${OUT_DIR}/.config" ${FRAGMENTS}
 
 log "stage 2b/4: olddefconfig"
 make "${MAKE_ARGS[@]}" olddefconfig

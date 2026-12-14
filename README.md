@@ -12,14 +12,14 @@
 | 内核版本 | **5.4.86** | 分支 Makefile 的 VERSION/PATCHLEVEL/SUBLEVEL |
 | 平台基线 | `LA.UM.9.14.r1-18300.05-LAHAINA.QSSI12.0-1` | MiCode README |
 | SoC | SM7325（778G+，yupik，属 lahaina 家族） | 机型规格 |
-| 配置入口 | `gki_defconfig` + `vendor/zijin_QGKI.config` | `arch/arm64/configs/vendor/` 列表 |
+| 配置入口 | `gki_defconfig` → `vendor/zijin_GKI.config` → `vendor/zijin_QGKI.config` | `generate_defconfig.sh` 的合并顺序注释 |
 | techpack | audio / camera / display / dataipa / video **齐全** | `techpack/` 目录列表 |
 
 ## 三个必须知道的坑
 
 1. **没有 `zijin_defconfig`。** 这是 qGKI 树，`make zijin_defconfig` 会直接报错。正确做法是
    `gki_defconfig` 打底，再用 `scripts/kconfig/merge_config.sh` 合并 `vendor/zijin_QGKI.config` 片段。
-2. **`build/build.sh` 缺失。** 官方 `build.config.msm.lahaina` 依赖 ACK 的构建脚本，而 MiCode 没提供这个目录，
+2. **`build/build.sh` 缺失**，`scripts/gki/fragment_allyesconfig.sh` 和 `envsetup.sh` 也缺。 官方 `build.config.msm.lahaina` 依赖 ACK 的构建脚本，而 MiCode 没提供这个目录，
    所以走不通构建系统，只能用 `make` 直接驱动。
 3. **5.4 内核不认识 `LLVM=1`。** 那是 5.10+ 的写法。必须显式传 `CC=clang CROSS_COMPILE=aarch64-linux-gnu-`
    以及各 `llvm-*` 工具。
@@ -40,6 +40,8 @@
 |---|---|---|---|
 | 1 | Build 2 分钟就挂，`aarch64-linux-gnu-gcc not found` | proton-clang 不含 GCC，只含 LLVM + ld 软链 | apt 装 `gcc-aarch64-linux-gnu`，clang 走绝对路径 |
 | 2 | `coresight-byte-cntr.c:642: too few arguments to function call, expected 3, have 2` | 小米树里 `usb_qdss.h` 的声明是 `(c, n_wr, n_rd)`，但调用只传了 2 个；两个文件改动不同步，官方没编过这一支 | 脚本 stage 0 里 sed 补齐第三个参数，幂等 |
+
+| 3 | vmlinux 链接失败：`undefined reference to msm_spare_read / qtee_shmbridge_deregister / qcom_clk_dump / qcom_smem_get` | 只合并了 `_QGKI.config`，**漏掉 `_GKI.config`**。后者才是提供 QCOM_SMEM / QTI_TEE / PINCTRL 核心服务的一层，`sdhci-msm`、`tz_log`、`adreno` 这些 built-in 驱动调用它们时全部悬空 | 按官方顺序合并 `gki_defconfig → GKI.config → QGKI.config` |
 
 坑 #2 值得记一笔：它说明 MiCode 这个分支**不是一个可编译快照**。后续大概率还会撞到同类"声明/调用漂移"，脚本的 stage 0 就是给这类补丁预留的位置。
 

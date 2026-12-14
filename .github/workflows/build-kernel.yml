@@ -6,10 +6,10 @@ name: Build zijin kernel
 on:
   workflow_dispatch:
     inputs:
-      fragment:
-        description: "Vendor config fragment path"
+      fragments:
+        description: "Config fragments, space separated, merged in order (GKI then QGKI)"
         required: false
-        default: "arch/arm64/configs/vendor/zijin_QGKI.config"
+        default: "arch/arm64/configs/vendor/zijin_GKI.config arch/arm64/configs/vendor/zijin_QGKI.config"
       build_modules:
         description: "Also build modules (techpack audio/camera/display)"
         type: boolean
@@ -100,7 +100,7 @@ jobs:
         run: |
           set -o pipefail
           export CLANG="$PWD/toolchain/proton-clang/bin/clang"
-          export FRAGMENT="${{ github.event.inputs.fragment || 'arch/arm64/configs/vendor/zijin_QGKI.config' }}"
+          export FRAGMENTS="${{ github.event.inputs.fragments || 'arch/arm64/configs/vendor/zijin_GKI.config arch/arm64/configs/vendor/zijin_QGKI.config' }}"
           export BUILD_MODULES="${{ github.event.inputs.build_modules == 'false' && '0' || '1' }}"
           if [ "${{ github.event.inputs.keep_going }}" = "true" ]; then
             export KCFLAGS="-Wno-error"
