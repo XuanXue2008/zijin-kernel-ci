@@ -242,6 +242,56 @@ jobs:
           print('ext4: applied replacements', n)
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 3)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import re
+
+          # 1) kernel/trace/trace.c: move FREED-check block from generic_tr to file_tr
+          p = 'kernel/trace/trace.c'
+          s = open(p).read()
+          blk = (
+           '\tmutex_lock(&event_mutex);\n'
+           '\n'
+           '\t/* Fail if the file is marked for removal */\n'
+           '\tif (file->flags & EVENT_FILE_FL_FREED) {\n'
+           '\t\ttrace_array_put(file->tr);\n'
+           '\t\tret = -ENODEV;\n'
+           '\t} else {\n'
+           '\t\tevent_file_get(file);\n'
+           '\t}\n'
+           '\n'
+           '\tmutex_unlock(&event_mutex);\n'
+           '\tif (ret)\n'
+           '\t\treturn ret;\n'
+           '\n'
+          )
+          if blk in s:
+              s = s.replace(blk, '', 1)
+              print('trace.c: removed FREED block from generic_tr')
+          anchor2 = '\tret = tracing_check_open_get_tr(file->tr);\n\tif (ret)\n\t\treturn ret;\n\n'
+          if blk not in s and anchor2 in s:
+              s = s.replace(anchor2, anchor2 + blk, 1)
+              print('trace.c: inserted FREED block into file_tr')
+          elif blk in s:
+              print('trace.c: WARN anchor2 for file_tr not found')
+          open(p, 'w').write(s)
+
+          # 2) fs/ext4/namei.c: one more 7-arg ext4_check_dir_entry call (2291)
+          p = 'fs/ext4/namei.c'
+          s = open(p).read()
+          old = '\t\tif (ext4_check_dir_entry(dir, NULL, de, bh2, data2, len,\n\t\t\t\t\t (data2 + (blocksize - csum_size) -'
+          new = '\t\tif (ext4_check_dir_entry(dir, NULL, de, bh2, data2, len,\n\t\t\t\t\t 0, (data2 + (blocksize - csum_size) -'
+          if old in s:
+              s = s.replace(old, new, 1)
+              print('ext4: fixed 2291 check_dir_entry call')
+          else:
+              print('ext4: WARN 2291 anchor not found')
+          open(p, 'w').write(s)
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
