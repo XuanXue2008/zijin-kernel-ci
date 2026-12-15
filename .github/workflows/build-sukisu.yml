@@ -1,4 +1,4 @@
-name: Build zijin kernel + SukiSU-Ultra (SUSFS built-in)
+name: Build zijin kernel + SUSFS (KernelSU 0.9.5)
 
 # Xiaomi Civi 1S (zijin) 5.4.86 + SukiSU-Ultra 'builtin' branch.
 # The builtin ref of SukiSU-Nova/SukiSU-Nova carries SUSFS source-integrated
@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       sukisu_ref:
-        description: "SukiSU-Nova ref (branch/tag). 'builtin' = SUSFS integrated"
+        description: "KernelSU ref (tag/branch); v0.9.5 = last non-GKI release, matches SUSFS v1.5.5"
         required: false
-        default: "builtin"
+        default: "v0.9.5"
       build_modules:
         description: "Also build modules (techpack audio/camera/display)"
         type: boolean
@@ -103,19 +103,30 @@ jobs:
           echo "head: $(git rev-parse --short HEAD)"
           echo "kernelversion: $(make -s kernelversion 2>/dev/null || echo unknown)"
 
-      - name: Integrate SukiSU-Ultra (SUSFS built-in)
+      - name: Integrate KernelSU v0.9.5 + SUSFS KernelSU patch
         timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
           cd kernel
-          REF="${{ github.event.inputs.sukisu_ref || 'builtin' }}"
-          echo "SukiSU-Nova ref: $REF"
-          curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/builtin/kernel/setup.sh" -o /tmp/sukisu_setup.sh
-          sh /tmp/sukisu_setup.sh "$REF"
+          REF="${{ github.event.inputs.sukisu_ref || 'v0.9.5' }}"
+          echo "KernelSU ref: $REF"
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/v0.9.5/kernel/setup.sh" -o /tmp/ksu_setup.sh
+          sh /tmp/ksu_setup.sh "$REF"
           echo "--- integration state ---"
           readlink -f drivers/kernelsu
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
+          G="https://gitlab.com/simonpunk/susfs4ksu/-/raw/kernel-5.4/kernel_patches"
+          curl -fsSL "$G/KernelSU/10_enable_susfs_for_ksu.patch" -o /tmp/ksu10.patch
+          echo "--- applying 10_enable_susfs_for_ksu.patch (inside KernelSU) ---"
+          cd KernelSU
+          set +e
+          patch -p1 --no-backup-if-mismatch < /tmp/ksu10.patch
+          rc=$?
+          set -e
+          echo "ksu10 patch rc=$rc"
+          find . -maxdepth 3 -name '*.rej' | awk 'NR<=20' || true
+          cd ..
           echo "--- Kconfig SUSFS options (count) ---"
           grep -ci "SUSFS" drivers/kernelsu/Kconfig || true
           printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n' > ksu.config
