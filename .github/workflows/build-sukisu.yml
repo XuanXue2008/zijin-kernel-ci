@@ -333,6 +333,10 @@ jobs:
                      'struct selinux_state fake_state;\n'
                      'bool ksu_selinux_hide_running __read_mostly = false;\n'
                      'DEFINE_STATIC_KEY_FALSE(ksu_is_init_rc_hook_enabled);\n'
+                     'struct page *fake_status;\n'
+                     'void initialize_fake_status(void) { }\n'
+                     'DEFINE_STATIC_KEY_FALSE(fake_status_initialize_key);\n'
+                     'DEFINE_STATIC_KEY_FALSE(ksu_is_input_hook_enabled);\n'
                      '#endif\n\n')
               s = s.replace(needle, add + needle, 1)
               open(p, 'w').write(s)
