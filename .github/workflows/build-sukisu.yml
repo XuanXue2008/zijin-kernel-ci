@@ -111,7 +111,7 @@ jobs:
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
           echo "--- Kconfig SUSFS options (count) ---"
           grep -ci "SUSFS" drivers/kernelsu/Kconfig || true
-          printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n# CONFIG_KSU_SUSFS_SUS_PATH is not set\n# CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set\n' > ksu.config
+          printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n# CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set\n' > ksu.config
           cat ksu.config
 
       - name: Apply SUSFS v2.3.0 Linux-5.4 port patches
@@ -343,6 +343,46 @@ jobs:
               print('selinux hooks.c: defined fake_state / ksu_selinux_hide_running / static key (off)')
           else:
               print('selinux hooks.c: definitions already present')
+          PYEOF
+
+      - name: Fix SUSFS 2.3.0 rejects - round 10 enable SUS_PATH (namei state backport)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'fs/namei.c'
+          s = open(p).read()
+          def rep(old, new):
+              global s
+              assert old in s, 'anchor missing: ' + old[:50]
+              s = s.replace(old, new, 1)
+
+          rep('\tunsigned int\tflags;\n\tunsigned\tseq, m_seq;\n',
+              '\tunsigned int\tflags;\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tunsigned int\tstate;\n#endif\n\tunsigned\tseq, m_seq;\n')
+
+          rep('\tstruct dentry *dentry, *parent = nd->path.dentry;\n\tint status = 1;\n',
+              '\tstruct dentry *dentry, *parent = nd->path.dentry;\n\tint status = 1;\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tbool is_nd_state_lookup_last_and_open_last = (nd->state & (ND_STATE_LOOKUP_LAST | ND_STATE_OPEN_LAST));\n#endif\n')
+
+          rep('\t\t\t\t\td_invalidate(dentry);\n\t\t\t\t\tdput(dentry);\n\t\t\t\t\tgoto again;\n',
+              '\t\t\t\t\td_invalidate(dentry);\n\t\t\t\t\tdput(dentry);\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\t\t\t\t\tif (found_sus_path) {\n\t\t\t\t\t\tdentry = d_alloc_parallel(dir, &susfs_fake_qstr_name, &wq);\n\t\t\t\t\t\tgoto retry;\n\t\t\t\t\t}\n#endif\n\t\t\t\t\tgoto again;\n')
+
+          rep('\t\tpath.dentry = lookup_slow(&nd->last, nd->path.dentry,\n\t\t\t\t\t  nd->flags);\n',
+              '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\t\tif (nd->state & ND_STATE_LOOKUP_LAST) {\n\t\t\tnd->flags |= ND_FLAGS_LOOKUP_LAST;\n\t\t}\n#endif\n\t\tpath.dentry = lookup_slow(&nd->last, nd->path.dentry,\n\t\t\t\t\t  nd->flags);\n')
+
+          rep('\tumode_t mode = op->mode;\n\tDECLARE_WAIT_QUEUE_HEAD_ONSTACK(wq);\n',
+              '\tumode_t mode = op->mode;\n\tDECLARE_WAIT_QUEUE_HEAD_ONSTACK(wq);\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tbool found_sus_path = false;\n\tbool is_nd_state_open_last = (nd->state & ND_STATE_OPEN_LAST);\n#endif\n')
+
+          rep('\tfile->f_mode &= ~FMODE_CREATED;\n\tdentry = d_lookup(dir, &nd->last);\n',
+              '\tfile->f_mode &= ~FMODE_CREATED;\n\tdentry = d_lookup(dir, &nd->last);\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tif (is_nd_state_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&\n\t\tsusfs_is_inode_sus_path(dentry->d_inode))\n\t{\n\t\tif (d_in_lookup(dentry))\n\t\t\td_lookup_done(dentry);\n\t\tdput(dentry);\n\t\tdentry = NULL;\n\t\tfound_sus_path = true;\n\t}\n#endif\n')
+
+          rep('\tfor (;;) {\n\t\tif (!dentry) {\n\t\t\tdentry = d_alloc_parallel(dir, &nd->last, &wq);\n',
+              '\tfor (;;) {\n\t\tif (!dentry) {\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\t\t\tif (found_sus_path) {\n\t\t\t\tdentry = d_alloc_parallel(dir, &susfs_fake_qstr_name, &wq);\n\t\t\t\tgoto skip_orig_flow;\n\t\t\t}\n#endif\n\t\t\tdentry = d_alloc_parallel(dir, &nd->last, &wq);\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\nskip_orig_flow:\n#endif\n')
+
+          rep('\tnd->flags &= ~LOOKUP_PARENT;\n\tnd->flags |= op->intent;\n',
+              '\tnd->flags &= ~LOOKUP_PARENT;\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tnd->state |= ND_STATE_OPEN_LAST;\n#endif\n\tnd->flags |= op->intent;\n')
+
+          open(p, 'w').write(s)
+          print('namei.c: round 10 state backport applied, grew', len(s))
           PYEOF
 
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
