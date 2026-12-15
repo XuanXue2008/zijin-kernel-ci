@@ -608,6 +608,19 @@ jobs:
               print('clk/qcom/common.c: WARN (i1,i2)=', i1, i2)
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 10)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+
+          # restore files that stable patches deleted/corrupted incompatibly with CAF
+          subprocess.run(['git', 'checkout', '--', 'include/trace/events/random.h',
+                          'kernel/gen_kheaders.sh'], check=True)
+          print('restored include/trace/events/random.h and kernel/gen_kheaders.sh from base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
