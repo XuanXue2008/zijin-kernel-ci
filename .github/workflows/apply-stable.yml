@@ -292,6 +292,38 @@ jobs:
           open(p, 'w').write(s)
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 4)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          # 1) include/linux/random.h: random_prepare_cpu / random_online_cpu decls
+          p = 'include/linux/random.h'
+          s = open(p).read()
+          if 'random_prepare_cpu' not in s:
+              tail = '#endif /* _LINUX_RANDOM_H */'
+              k = s.rfind(tail)
+              if k > 0:
+                  s = s[:k] + '#ifdef CONFIG_SMP\nint random_prepare_cpu(unsigned int cpu);\nint random_online_cpu(unsigned int cpu);\n#endif\n\n' + s[k:]
+                  open(p, 'w').write(s)
+                  print('random.h: added random_prepare_cpu/random_online_cpu decls')
+              else:
+                  print('random.h: WARN tail anchor not found')
+
+          # 2) include/linux/fs.h: file_operations.may_pollfree
+          p = 'include/linux/fs.h'
+          s = open(p).read()
+          if 'may_pollfree' not in s:
+              old = '\tint (*fadvise)(struct file *, loff_t, loff_t, int);\n\n\tANDROID_KABI_RESERVE(1);'
+              new = '\tint (*fadvise)(struct file *, loff_t, loff_t, int);\n\tbool may_pollfree;\n\n\tANDROID_KABI_RESERVE(1);'
+              if old in s:
+                  s = s.replace(old, new, 1)
+                  open(p, 'w').write(s)
+                  print('fs.h: added file_operations.may_pollfree')
+              else:
+                  print('fs.h: WARN fadvise/KABI anchor not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
