@@ -44,6 +44,7 @@
 | 3 | vmlinux 链接失败：`undefined reference to msm_spare_read / qtee_shmbridge_deregister / qcom_clk_dump / qcom_smem_get` | 只合并了 `_QGKI.config`，**漏掉 `_GKI.config`**。后者才是提供 QCOM_SMEM / QTI_TEE / PINCTRL 核心服务的一层，`sdhci-msm`、`tz_log`、`adreno` 这些 built-in 驱动调用它们时全部悬空 | 按官方顺序合并 `gki_defconfig → GKI.config → QGKI.config` |
 | 4 | vmlinux 链接失败，79 个符号：`qcom_scm_* / qtee_shmbridge_* / qcom_smem_get / llcc_* / hh_* / usb_qdss_* / msm_minidump_*`（242 处引用） | `_GKI.config` 里有 **206 个 `=m`**（含 `QCOM_SCM=m`、`QCOM_SMEM=m`、`QCOM_LLCC=m`）。官方 `generate_defconfig.sh` 会先跑 `fragment_allyesconfig.sh` 把这些 `=m` 转成 `=y` 再合并；该脚本在 OSS 树里**缺失**，我直接合并了原始片段，于是核心服务全是模块，而调用者（sdhci-msm、adreno、pstore 等）是 built-in | `build.sh` 自己生成 allyes 副本：`sed 's/=m$/=y/'` 后再 merge，QGKI 片段不动 |
 | 5 | modules 阶段：`techpack/audio/soc/pinctrl-wcd.c:19: fatal error: 'pinctrl-utils.h' file not found` | `techpack/audio` 里有 3 个 symlink 的 target 是 Android 整树的相对路径 `../../../../../kernel/msm-5.4/drivers/...`，在「仓库根就是内核」的 CI 里全部悬空（文件其实都在本树里） | `build.sh` stage 0 遍历并重定向带 `/kernel/msm-5.4/` 的悬空 symlink 到本树真实文件，幂等 |
+| 6 | Build 成功但 `Upload artifacts` 报 `No files were found with the provided path: dist/Image` | `build.sh` 里 `cd kernel` 后产物落在 `kernel/dist/`，而 workflow 的 upload 路径写的是 `dist/...`（相对 repo 根）。是路径写错，不是构建失败 | workflow 的 artifact 路径改为 `kernel/dist/...`，并补上 `build-modules.log` |
 
 坑 #2 的教训：**在配置没补齐之前看到的"源码 bug"可能是假象。** 条件编译会切换声明形态，缺一个 CONFIG 就能让正确的调用看起来像错的。先修配置，再谈改源码。
 

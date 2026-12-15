@@ -131,11 +131,12 @@ jobs:
         with:
           name: zijin-kernel-${{ github.run_number }}
           path: |
-            dist/Image
-            dist/Image.gz
-            dist/kernel.config
-            dist/System.map
-            dist/vmlinux
+            kernel/dist/Image
+            kernel/dist/Image.gz
+            kernel/dist/kernel.config
+            kernel/dist/System.map
+            kernel/dist/vmlinux
+            kernel/dist/build-modules.log
           retention-days: 14
           if-no-files-found: error
 
