@@ -301,6 +301,23 @@ jobs:
               print('susfs.c: handle_inode_event block not found (already adapted?)')
           PYEOF
 
+      - name: Fix SUSFS 2.3.0 rejects - round 8 susfs_def.h include cred/sched
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'include/linux/susfs_def.h'
+          s = open(p).read()
+          if '#include <linux/cred.h>' not in s:
+              needle = '#include <linux/string.h>\n'
+              assert needle in s, 'string.h include missing in susfs_def.h'
+              s = s.replace(needle, needle + '#include <linux/cred.h>\n#include <linux/sched.h>\n', 1)
+              open(p, 'w').write(s)
+              print('susfs_def.h: added cred.h + sched.h (for current_uid)')
+          else:
+              print('susfs_def.h: already has cred.h')
+          PYEOF
+
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
         run: |
