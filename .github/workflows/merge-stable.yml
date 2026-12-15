@@ -89,6 +89,9 @@ jobs:
           } > /tmp/rej-summary.txt
           cat /tmp/fail-versions.txt /tmp/rej-files.txt > /tmp/rej-report.txt
           du -sh /tmp/rej-report.txt || true
+          echo "--- bundling .rej contents ---"
+          tar -czf /tmp/rej-files.tar.gz $(find . -name '*.rej' | sort) 2>/dev/null || tar -czf /tmp/rej-files.tar.gz ./Makefile.rej 2>/dev/null || true
+          ls -lh /tmp/rej-files.tar.gz || true
 
       - name: Upload reject report
         if: always()
@@ -98,5 +101,6 @@ jobs:
           path: |
             /tmp/rej-summary.txt
             /tmp/rej-report.txt
+            /tmp/rej-files.tar.gz
           retention-days: 14
           if-no-files-found: warn
