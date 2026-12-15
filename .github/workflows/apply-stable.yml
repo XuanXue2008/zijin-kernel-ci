@@ -377,6 +377,152 @@ jobs:
           print('binder.c: adapted LSM cred args, replacements=', n)
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 7)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          LOOP_FN = r'''static int
+          loop_set_status(struct loop_device *lo, const struct loop_info64 *info)
+          {
+          	int err;
+          	struct block_device *bdev;
+          	kuid_t uid = current_uid();
+          	bool partscan = false;
+          	bool size_changed = false;
+          
+          	err = mutex_lock_killable(&loop_ctl_mutex);
+          	if (err)
+          		return err;
+          	if (lo->lo_encrypt_key_size &&
+          	    !uid_eq(lo->lo_key_owner, uid) &&
+          	    !capable(CAP_SYS_ADMIN)) {
+          		err = -EPERM;
+          		goto out_unlock;
+          	}
+          	if (lo->lo_state != Lo_bound) {
+          		err = -ENXIO;
+          		goto out_unlock;
+          	}
+          
+          	if (lo->lo_offset != info->lo_offset ||
+          	    lo->lo_sizelimit != info->lo_sizelimit) {
+          		size_changed = true;
+          		sync_blockdev(lo->lo_device);
+          		invalidate_bdev(lo->lo_device);
+          	}
+          
+          	/* I/O need to be drained during transfer transition */
+          	blk_mq_freeze_queue(lo->lo_queue);
+          
+          	if (size_changed && lo->lo_device->bd_inode->i_mapping->nrpages) {
+          		/* If any pages were dirtied after invalidate_bdev(), try again */
+          		err = -EAGAIN;
+          		pr_warn("%s: loop%d (%s) has still dirty pages (nrpages=%lu)\n",
+          			__func__, lo->lo_number, lo->lo_file_name,
+          			lo->lo_device->bd_inode->i_mapping->nrpages);
+          		goto out_unfreeze;
+          	}
+          
+          	err = loop_set_status_from_info(lo, info);
+          	if (err)
+          		goto out_unfreeze;
+          
+          	if (size_changed) {
+          		loff_t new_size = get_size(lo->lo_offset, lo->lo_sizelimit,
+          					   lo->lo_backing_file);
+          		loop_set_size(lo, new_size);
+          	}
+          
+          	loop_config_discard(lo);
+          
+          	/* update dio if lo_offset or transfer is changed */
+          	__loop_update_dio(lo, lo->use_dio);
+          
+          out_unfreeze:
+          	blk_mq_unfreeze_queue(lo->lo_queue);
+          
+          	if (!err && (info->lo_flags & LO_FLAGS_PARTSCAN) &&
+          	     !(lo->lo_flags & LO_FLAGS_PARTSCAN)) {
+          		lo->lo_flags |= LO_FLAGS_PARTSCAN;
+          		lo->lo_disk->flags &= ~GENHD_FL_NO_PART_SCAN;
+          		bdev = lo->lo_device;
+          		partscan = true;
+          	}
+          out_unlock:
+          	mutex_unlock(&loop_ctl_mutex);
+          	if (partscan)
+          		loop_reread_partitions(lo, bdev);
+          
+          	return err;
+          }'''
+          
+          WAKE_FN = r'''void pm_wakeup_clear(unsigned int irq_number)
+          {
+          	raw_spin_lock_irq(&wakeup_irq_lock);
+          
+          	if (irq_number && wakeup_irq[0] == irq_number)
+          		wakeup_irq[0] = wakeup_irq[1];
+          	else
+          		wakeup_irq[0] = 0;
+          
+          	wakeup_irq[1] = 0;
+          
+          	raw_spin_unlock_irq(&wakeup_irq_lock);
+          
+          	if (!irq_number)
+          		atomic_set(&pm_abort_suspend, 0);
+          }
+          
+          void pm_system_irq_wakeup(unsigned int irq_number)
+          {
+          	unsigned long flags;
+          
+          	raw_spin_lock_irqsave(&wakeup_irq_lock, flags);
+          
+          	if (wakeup_irq[0] == 0)
+          		wakeup_irq[0] = irq_number;
+          	else if (wakeup_irq[1] == 0)
+          		wakeup_irq[1] = irq_number;
+          	else
+          		irq_number = 0;
+          
+          	raw_spin_unlock_irqrestore(&wakeup_irq_lock, flags);
+          
+          	if (irq_number)
+          		pm_system_wakeup();
+          }
+          
+          unsigned int pm_wakeup_irq(void)
+          {
+          	return wakeup_irq[0];
+          }'''
+          
+          # 1) loop.c: replace duplicated/partial loop_set_status with upstream 5.4.302 version
+          p = 'drivers/block/loop.c'
+          s = open(p).read()
+          i = s.find('static int\nloop_set_status(struct loop_device *lo, const struct loop_info64 *info)')
+          j = s.find('static int\nloop_get_status(struct loop_device *lo, struct loop_info64 *info)', i + 10)
+          if i > 0 and j > i:
+              s = s[:i] + LOOP_FN + '\n\n' + s[j:]
+              open(p, 'w').write(s)
+              print('loop.c: replaced loop_set_status with upstream 302 version (one copy)')
+          else:
+              print('loop.c: WARN anchors not found', i, j)
+          
+          # 2) wakeup.c: replace pm_wakeup_clear/pm_system_irq_wakeup/pm_wakeup_irq with upstream 5.4.302
+          p = 'drivers/base/power/wakeup.c'
+          s = open(p).read()
+          i = s.find('void pm_wakeup_clear(')
+          j = s.find('/**\n * pm_get_wakeup_count', i)
+          if i > 0 and j > i:
+              s = s[:i] + WAKE_FN + '\n\n' + s[j:]
+              open(p, 'w').write(s)
+              print('wakeup.c: replaced wakeirq funcs with upstream 302 version')
+          else:
+              print('wakeup.c: WARN anchors not found', i, j)
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
