@@ -173,6 +173,22 @@ jobs:
               print('selinux hooks.c: already has externs')
           PYEOF
 
+      - name: Fix SUSFS 2.3.0 rejects - round 2 selinuxfs status_lock
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'security/selinux/selinuxfs.c'
+          s = open(p).read()
+          if 'selinux_state.status_lock' in s:
+              lines = s.splitlines()
+              out = [l for l in lines if 'selinux_state.status_lock' not in l]
+              open(p, 'w').write('\n'.join(out) + '\n')
+              print('removed status_lock refs:', len(lines) - len(out))
+          else:
+              print('no status_lock refs')
+          PYEOF
+
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
         run: |
