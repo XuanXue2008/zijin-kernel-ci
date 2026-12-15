@@ -111,7 +111,7 @@ jobs:
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
           echo "--- Kconfig SUSFS options (count) ---"
           grep -ci "SUSFS" drivers/kernelsu/Kconfig || true
-          printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n# CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set\n' > ksu.config
+          printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n' > ksu.config
           cat ksu.config
 
       - name: Apply SUSFS v2.3.0 Linux-5.4 port patches
@@ -448,6 +448,63 @@ jobs:
           s = patch_syscall(s, 'COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,', '\n#endif')
           open(p, 'w').write(s)
           print('readdir.c round 11 applied; size', len(s))
+          PYEOF
+
+      - name: Fix SUSFS 2.3.0 rejects - round 12 enable OPEN_REDIRECT (path_openat hunk 23)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'fs/namei.c'
+          s = open(p).read()
+          old = ('\t\twhile (!(error = link_path_walk(s, nd)) &&\n'
+                 '\t\t\t(error = do_last(nd, file, op)) > 0) {\n'
+                 '\t\t\tnd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);\n'
+                 '\t\t\ts = trailing_symlink(nd);\n'
+                 '\t\t}\n'
+                 '\t\tterminate_walk(nd);\n'
+                 '\t}\n'
+                 '\tif (likely(!error)) {\n')
+          new = ('\t\twhile (!(error = link_path_walk(s, nd)) &&\n'
+                 '\t\t\t(error = do_last(nd, file, op)) > 0) {\n'
+                 '\t\t\tnd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);\n'
+                 '\t\t\ts = trailing_symlink(nd);\n'
+                 '\t\t}\n'
+                 '#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT\n'
+                 '\t\tif (!error && old_dfd != -1 &&\n'
+                 '\t\t\tSUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode))\n'
+                 '\t\t{\n'
+                 '\t\t\tfake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);\n'
+                 '\t\t\tif (fake_filename && !IS_ERR(fake_filename)) {\n'
+                 '\t\t\t\tconst char *new_s = NULL;\n'
+                 '\t\t\t\tterminate_walk(nd);\n'
+                 '\t\t\t\trestore_nameidata();\n'
+                 '\t\t\t\tset_nameidata(nd, old_dfd, fake_filename);\n'
+                 '\t\t\t\tnew_s = path_init(nd, flags);\n'
+                 '\t\t\t\twhile (!(error = link_path_walk(new_s, nd)) &&\n'
+                 '\t\t\t\t       (error = do_last(nd, file, op)) > 0) {\n'
+                 '\t\t\t\t\tnd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);\n'
+                 '\t\t\t\t\tnew_s = trailing_symlink(nd);\n'
+                 '\t\t\t\t}\n'
+                 '\t\t\t}\n'
+                 '\t\t}\n'
+                 '#endif\n'
+                 '\t\tterminate_walk(nd);\n'
+                 '\t}\n'
+                 '#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT\n'
+                 '\tif (fake_filename && !IS_ERR(fake_filename)) {\n'
+                 '\t\tnd->name = old_name;\n'
+                 '\t\tputname(fake_filename);\n'
+                 '\t}\n'
+                 '#endif\n'
+                 '\tif (likely(!error)) {\n')
+          if 'SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode))' not in s:
+              assert old in s, 'path_openat 5.4 anchor not found'
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('namei.c: round 12 path_openat OPEN_REDIRECT adapted for 5.4')
+          else:
+              print('namei.c: path_openat OPEN_REDIRECT already adapted')
           PYEOF
 
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
