@@ -100,20 +100,12 @@ jobs:
         run: |
           set -euo pipefail
           cd kernel
-          git clone --depth=1 -b v3.4.0-legacy \
-            https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU
+          git clone --depth=1 -b ksun-v3.4.0-legacy-susfs-v2.3.0 \
+            https://github.com/wshamroukh/KernelSU-Next-SUSFS-kernelv4.19.git KernelSU
           echo "KernelSU head: $(git -C KernelSU rev-parse --short HEAD)"
           ln -sfn ../KernelSU/kernel drivers/kernelsu
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          echo "--- applying SUSFS KernelSU-side patch (mix4-5.4) ---"
-          curl -fsSL "https://raw.githubusercontent.com/kafuuchino-s/susfs4ksu/mix4-5.4/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" -o /tmp/ksu10.patch
-          set +e
-          (cd KernelSU && patch -p1 --no-backup-if-mismatch < /tmp/ksu10.patch)
-          rc=$?
-          set -e
-          echo "ksu10 patch rc=$rc"
-          find KernelSU -maxdepth 4 -name '*.rej' | awk 'NR<=20' || true
           echo "--- integration state ---"
           readlink -f drivers/kernelsu
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
@@ -324,6 +316,29 @@ jobs:
               print('susfs_def.h: added cred.h + sched.h (for current_uid)')
           else:
               print('susfs_def.h: already has cred.h')
+          PYEOF
+
+      - name: Fix SUSFS 2.3.0 rejects - round 9 stub selinux_hide symbols
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'security/selinux/hooks.c'
+          s = open(p).read()
+          if 'DEFINE_STATIC_KEY_FALSE(ksu_is_init_rc_hook_enabled)' not in s:
+              needle = '/* SECMARK reference count */'
+              assert needle in s, 'SECMARK anchor missing'
+              add = ('#include <linux/jump_label.h>\n'
+                     '#ifdef CONFIG_KSU_SUSFS\n'
+                     'struct selinux_state fake_state;\n'
+                     'bool ksu_selinux_hide_running __read_mostly = false;\n'
+                     'DEFINE_STATIC_KEY_FALSE(ksu_is_init_rc_hook_enabled);\n'
+                     '#endif\n\n')
+              s = s.replace(needle, add + needle, 1)
+              open(p, 'w').write(s)
+              print('selinux hooks.c: defined fake_state / ksu_selinux_hide_running / static key (off)')
+          else:
+              print('selinux hooks.c: definitions already present')
           PYEOF
 
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
