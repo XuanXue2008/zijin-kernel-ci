@@ -758,6 +758,23 @@ jobs:
           open(p, 'w').write(s)
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 15)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'drivers/clk/qcom/clk-alpha-pll.c'
+          s = open(p).read()
+          old = '\t\t[PLL_OFF_CONFIG_CTL_U1] = 0x28,\n\tmask |= config->alpha_en_mask;\n\tmask |= config->alpha_mode_mask;\n\t\t[PLL_OFF_TEST_CTL] = 0x2c,'
+          new = '\t\t[PLL_OFF_CONFIG_CTL_U1] = 0x28,\n\t\t[PLL_OFF_TEST_CTL] = 0x2c,'
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('clk-alpha-pll.c: removed misplaced mask lines from regs table')
+          else:
+              print('clk-alpha-pll.c: WARN anchor not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
