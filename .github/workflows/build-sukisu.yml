@@ -111,7 +111,7 @@ jobs:
           cd kernel
           REF="${{ github.event.inputs.sukisu_ref || 'builtin' }}"
           echo "SukiSU-Nova ref: $REF"
-          curl -LSs "https://raw.githubusercontent.com/ShirkNeko/SukiSU-Ultra/builtin/kernel/setup.sh" -o /tmp/sukisu_setup.sh
+          curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/builtin/kernel/setup.sh" -o /tmp/sukisu_setup.sh
           sh /tmp/sukisu_setup.sh "$REF"
           echo "--- integration state ---"
           readlink -f drivers/kernelsu
