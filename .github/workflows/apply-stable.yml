@@ -1,0 +1,150 @@
+name: Try 5.4.y stable update (5.4.86 -> 5.4.302)
+
+# 1) apply kernel.org incremental 5.4.y patches (87..302) on top of CAF zijin-s-oss
+# 2) report applied/failed + save reject bundle + aggregate diff
+# 3) try to build the result with the proton-clang toolchain (compile probe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: "target 5.4.x"
+        required: false
+        default: "302"
+  push:
+    paths:
+      - ".github/workflows/apply-stable.yml"
+
+concurrency:
+  group: zijin-stable-apply
+  cancel-in-progress: false
+
+env:
+  KERNEL_REPO: https://github.com/XuanXue2008/Xiaomi_Kernel_OpenSource.git
+  KERNEL_BRANCH: zijin-s-oss
+
+jobs:
+  apply:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+
+    steps:
+      - name: Checkout CI repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: true
+
+      - name: Install build dependencies
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -o pipefail
+          APT_OPTS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=25
+                    -o Acquire::https::Timeout=25 -o Acquire::ForceIPv4=true)
+          ok=0
+          for i in 1 2 3; do
+            if timeout 420 sudo apt-get "${APT_OPTS[@]}" update; then ok=1; break; fi
+            sleep 15
+          done
+          [ "$ok" = "1" ] || { echo "::error::apt-get update failed"; exit 1; }
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev libelf-dev \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libncurses-dev device-tree-compiler cpio rsync kmod \
+            python3 python-is-python3 zip unzip xz-utils zstd lz4 patch \
+            dwarves zlib1g-dev libyaml-dev perl curl git
+
+      - name: Cache toolchain
+        id: cache-tc
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: proton-clang-r12-v1
+
+      - name: Fetch proton-clang (clang 13.0.0)
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: |
+          mkdir -p toolchain
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/proton-clang
+          rm -rf toolchain/proton-clang/.git
+
+      - name: Verify toolchain
+        run: |
+          chmod -R +x toolchain/proton-clang/bin || true
+          toolchain/proton-clang/bin/clang --version 2>&1 | awk 'NR<=2'
+          echo "toolchain probe ok"
+
+      - name: Clone kernel source
+        timeout-minutes: 20
+        run: |
+          git clone --depth=1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
+          cd kernel
+          echo "head: $(git rev-parse --short HEAD)"
+          echo "kernelversion: $(make -s kernelversion 2>/dev/null || echo unknown)"
+
+      - name: Apply 5.4.y incremental patches (87..to)
+        timeout-minutes: 100
+        shell: bash
+        run: |
+          set -u
+          cd kernel
+          TO="${{ github.event.inputs.to || '302' }}"
+          ok=0; failed=0
+          : > /tmp/fail-versions.txt
+          for n in $(seq 87 $TO); do
+            prev=$((n-1))
+            url="https://cdn.kernel.org/pub/linux/kernel/v5.x/incr/patch-5.4.${prev}-${n}.xz"
+            if ! curl -fsSL --retry 2 -m 120 "$url" -o /tmp/p.xz; then
+              echo "DLFAIL 5.4.$n"; failed=$((failed+1)); echo "5.4.$n DLFAIL" >> /tmp/fail-versions.txt; continue
+            fi
+            if xz -dc /tmp/p.xz | patch -p1 --forward --batch --no-backup-if-mismatch -F 3 > /tmp/p.log 2>&1; then
+              ok=$((ok+1))
+            else
+              failed=$((failed+1))
+              echo "5.4.$n hunkfail=$(grep -c FAILED /tmp/p.log || true)"
+              echo "5.4.$n FAILHUNKS=$(grep -c FAILED /tmp/p.log || true)" >> /tmp/fail-versions.txt
+            fi
+          done
+          echo "=== stable apply summary: ok=$ok failed=$failed ==="
+          echo "rej_files=$(find . -name '*.rej' | wc -l)"
+          find . -name '*.rej' | sort > /tmp/rej-list.txt
+          tar -czf /tmp/rej-files.tar.gz $(find . -name '*.rej' | sort) 2>/dev/null || true
+          git diff > /tmp/stable-5.4.302.diff || true
+          ls -lh /tmp/stable-5.4.302.diff /tmp/rej-files.tar.gz
+          echo "--- remaining .rej count ---"
+          wc -l /tmp/rej-list.txt
+
+      - name: Build patched tree (compile probe)
+        timeout-minutes: 290
+        shell: bash
+        run: |
+          set -o pipefail
+          export CLANG="$PWD/toolchain/proton-clang/bin/clang"
+          export FRAGMENTS="arch/arm64/configs/vendor/zijin_GKI.config arch/arm64/configs/vendor/zijin_QGKI.config"
+          export BUILD_MODULES="0"
+          bash scripts/build.sh 2>&1 | tee dist-build.log
+
+      - name: Upload result artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stable-apply-${{ github.run_number }}
+          path: |
+            /tmp/fail-versions.txt
+            /tmp/rej-list.txt
+            /tmp/rej-files.tar.gz
+            /tmp/stable-5.4.302.diff
+            dist-build.log
+            kernel/dist/Image
+            kernel/dist/kernel.config
+          retention-days: 14
+          if-no-files-found: warn
