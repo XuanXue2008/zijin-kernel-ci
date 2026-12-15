@@ -392,8 +392,6 @@ jobs:
           python3 - <<'PYEOF'
           p = 'fs/readdir.c'
           s = open(p).read()
-          if 'goto orig_flow' in s and s.count('path_err = susfs_get_data_path') >= 3 and 'compat_filldir' in s:
-              pass
           DECL = ('#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tint path_err = -EINVAL;\n\tstruct path path;\n#endif\n')
           BLOCK = ('#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n'
                    '\tif (f.file->f_inode->i_sb->s_magic == FUSE_SUPER_MAGIC) {\n'
@@ -405,26 +403,32 @@ jobs:
                    '\t}\n'
                    '\tbuf.sb = f.file->f_inode->i_sb;\n\norig_flow:\n#endif\n')
           PUT = '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tif (!path_err)\n\t\tpath_put(&path);\n#endif\n'
-          def patch_syscall(s, start_marker, end_marker):
-              i = s.index(start_marker); j = s.index(end_marker, i + 1)
+          def patch_syscall(s, sm, em):
+              i = s.index(sm); j = s.index(em, i + 1)
               seg = s[i:j]
-              a = '\tint error;\n'
-              if 'path_err = -EINVAL' not in seg.split('iterate_dir')[0]:
-                  assert seg.count(a) == 1, start_marker
+              if 'int path_err = -EINVAL;' not in seg:
+                  a = '\tint error;\n'
+                  assert seg.count(a) == 1, (sm, 'decl', seg.count(a))
                   seg = seg.replace(a, a + DECL, 1)
+                  print('  +decl', sm)
+              if 'goto orig_flow' not in seg:
                   b = '\tif (!f.file)\n\t\treturn -EBADF;\n\n\terror = iterate_dir(f.file, &buf.ctx);\n'
-                  assert seg.count(b) == 1, (start_marker, 'block')
+                  assert seg.count(b) == 1, (sm, 'block', seg.count(b))
                   seg = seg.replace(b, '\tif (!f.file)\n\t\treturn -EBADF;\n\n' + BLOCK + '\n\terror = iterate_dir(f.file, &buf.ctx);\n', 1)
+                  print('  +block', sm)
+              if 'if (!path_err)' not in seg:
                   c = '\tfdput_pos(f);\n\treturn error;\n'
-                  assert seg.count(c) == 1, (start_marker, 'tail')
+                  assert seg.count(c) == 1, (sm, 'tail', seg.count(c))
                   seg = seg.replace(c, '\tfdput_pos(f);\n' + PUT + '\treturn error;\n', 1)
+                  print('  +tail', sm)
               return s[:i] + seg + s[j:]
           s = patch_syscall(s, 'SYSCALL_DEFINE3(getdents, unsigned int, fd,', 'struct getdents_callback64 {')
           s = patch_syscall(s, 'int ksys_getdents64(unsigned int fd,', 'SYSCALL_DEFINE3(getdents64, unsigned int, fd,')
           old = '\tstruct compat_linux_dirent __user *current_dir;\n\tstruct compat_linux_dirent __user *previous;\n'
-          if '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tstruct super_block *sb;\n#endif\n\tstruct compat_linux_dirent __user *previous;' not in s:
+          if '\tstruct compat_linux_dirent __user *previous;\n' in s and '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tstruct super_block *sb;\n#endif\n\tstruct compat_linux_dirent __user *previous;' not in s:
               assert s.count(old) == 1, 'compat_getdents_callback anchor'
               s = s.replace(old, '\tstruct compat_linux_dirent __user *current_dir;\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tstruct super_block *sb;\n#endif\n\tstruct compat_linux_dirent __user *previous;\n', 1)
+              print('  +compat_getdents_callback.sb')
           i = s.index('static int compat_filldir('); j = s.index('COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,', i)
           seg = s[i:j]
           if '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tstruct inode *inode;\n#endif' not in seg:
@@ -440,6 +444,7 @@ jobs:
               assert seg.count(old2) == 1, 'compat_filldir current_dir'
               seg = seg.replace(old2, blk + old2, 1)
               s = s[:i] + seg + s[j:]
+              print('  +compat_filldir inode/ilookup')
           s = patch_syscall(s, 'COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,', '\n#endif')
           open(p, 'w').write(s)
           print('readdir.c round 11 applied; size', len(s))
