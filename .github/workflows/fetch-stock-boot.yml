@@ -1,0 +1,84 @@
+name: Fetch stock boot (V14.0.6.0.TLPCNXM)
+
+# Downloads the official fastboot ROM matching the phone's MIUI 14.0.6 build
+# (zijin_images_V14.0.6.0.TLPCNXM_20231012.0000.00_13.0_cn_7ac0bfacfc.tgz)
+# and extracts boot.img + vendor_boot.img + dtbo + vbmeta for kernel repack.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/fetch-stock-boot.yml"
+
+jobs:
+  fetch:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 100
+
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: true
+
+      - name: Download official fastboot ROM (7.5G)
+        timeout-minutes: 60
+        shell: bash
+        run: |
+          set -o pipefail
+          URL="https://bigota.d.miui.com/V14.0.6.0.TLPCNXM/zijin_images_V14.0.6.0.TLPCNXM_20231012.0000.00_13.0_cn_7ac0bfacfc.tgz"
+          echo "URL=$URL"
+          curl -fL --retry 3 --retry-delay 5 -o rom.tgz "$URL"
+          ls -lh rom.tgz
+          echo "--- tar top entries ---"
+          tar -tzf rom.tgz | awk 'NR<=40'
+
+      - name: Extract boot-related images
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          mkdir -p stock
+          tar -xzf rom.tgz -C stock --wildcards '*/boot.img' '*/vendor_boot.img' '*/dtbo.img' '*/vbmeta.img' '*/android-info.txt' || true
+          echo "--- extracted ---"
+          find stock -type f -exec ls -lh {} \;
+          find stock -name android-info.txt -exec cat {} \; || true
+
+      - name: Inspect boot header
+        shell: bash
+        run: |
+          python3 - <<'PYEOF'
+          import glob, os, struct
+          for p in sorted(glob.glob('stock/**/*.img', recursive=True)):
+              sz = os.path.getsize(p)
+              b = open(p, 'rb').read(64)
+              print('%-22s %8.1f MB  magic=%r' % (os.path.basename(p), sz/1024/1024, b[:8]))
+              if b[:8] == b'ANDROID!':
+                  vals = struct.unpack_from('<10I', b, 8)
+                  print('   v2-layout: kernel_size=%d ramdisk_size=%d os=%d header_size=%d' % vals[:4])
+                  hv = struct.unpack_from('<I', b, 40)[0] if len(b) >= 44 else None
+                  print('   header_version@40 =', hv)
+                  if hv in (3, 4):
+                      ks, rs, osv, hsz = struct.unpack_from('<4I', b, 8)
+                      cmd = b[44:44+64].split(b'\x00')[0]
+                      print('   v3-layout: kernel_size=%d ramdisk_size=%d os_version=0x%x header_size=%d' % (ks, rs, osv, hsz))
+                      print('   cmdline prefix:', cmd)
+          PYEOF
+
+      - name: Upload stock images
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-v14.0.6.0-tlpcnxm
+          path: |
+            stock/**/boot.img
+            stock/**/vendor_boot.img
+            stock/**/dtbo.img
+            stock/**/vbmeta.img
+            stock/**/android-info.txt
+          retention-days: 14
+          if-no-files-found: warn
