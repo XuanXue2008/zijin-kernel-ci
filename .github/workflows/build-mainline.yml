@@ -54,7 +54,7 @@ jobs:
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler \
             cpio rsync kmod python3 zip unzip xz-utils zstd lz4 dwarves \
             zlib1g-dev libyaml-dev perl git
-          gcc-aarch64-linux-gnu-gcc --version | awk 'NR==1'
+          aarch64-linux-gnu-gcc --version | awk 'NR==1'
 
       - name: Clone mainline
         timeout-minutes: 25
