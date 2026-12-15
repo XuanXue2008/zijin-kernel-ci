@@ -775,6 +775,59 @@ jobs:
               print('clk-alpha-pll.c: WARN anchor not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 16)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          # round 16: clk.c orphan block + neighbour.c NUD_NOARP order
+          p = 'drivers/clk/clk.c'
+          s = open(p).read()
+          blk = ('\t\t\t/*\n'
+                 '\t\t\t * __clk_init_parent() will set the initial req_rate to\n'
+                 "\t\t\t * 0 if the clock doesn't have clk_ops::recalc_rate and\n"
+                 "\t\t\t * is an orphan when it's registered.\n"
+                 '\t\t\t *\n'
+                 "\t\t\t * 'req_rate' is used by clk_set_rate_range() and\n"
+                 '\t\t\t * clk_put() to trigger a clk_set_rate() call whenever\n'
+                 "\t\t\t * the boundaries are modified. Let's make sure\n"
+                 "\t\t\t * 'req_rate' is set to something non-zero so that\n"
+                 "\t\t\t * clk_set_rate_range() doesn't drop the frequency.\n"
+                 '\t\t\t */\n'
+                 '\t\t\torphan->req_rate = orphan->rate;\n')
+          if blk in s:
+              s = s.replace(blk, '', 1)
+              print('clk.c: removed misplaced orphan block')
+              anc = '\t\t\t__clk_core_update_orphan_hold_state(orphan);\n'
+              if anc in s:
+                  s = s.replace(anc, anc + '\n' + blk, 1)
+                  print('clk.c: inserted orphan block into reparent_orphans')
+              else:
+                  print('clk.c: WARN reparent anchor not found')
+          else:
+              print('clk.c: WARN orphan block not found')
+          open(p, 'w').write(s)
+
+          p = 'net/core/neighbour.c'
+          s = open(p).read()
+          old = ('\t\t\twrite_lock(&n->lock);\n'
+                 '\t\t\t    (n->nud_state == NUD_NOARP) ||\n'
+                 '\t\t\tif ((n->nud_state == NUD_FAILED) ||\n'
+                 '\t\t\t    !time_in_range(n->updated, tref, jiffies))\n'
+                 '\t\t\t\tremove = true;\n')
+          new = ('\t\t\twrite_lock(&n->lock);\n'
+                 '\t\t\tif ((n->nud_state == NUD_FAILED) ||\n'
+                 '\t\t\t    (n->nud_state == NUD_NOARP) ||\n'
+                 '\t\t\t    !time_in_range(n->updated, tref, jiffies))\n'
+                 '\t\t\t\tremove = true;\n')
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('neighbour.c: fixed NUD_NOARP condition order')
+          else:
+              print('neighbour.c: WARN anchor not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
