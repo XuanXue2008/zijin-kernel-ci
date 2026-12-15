@@ -22,7 +22,6 @@ on:
         default: false
   push:
     paths:
-      - ".github/workflows/**"
       - "scripts/**"
 
 concurrency:

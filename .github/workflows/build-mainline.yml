@@ -1,0 +1,93 @@
+name: Build mainline for zijin (probe)
+
+# Probe build: can we compile a modern mainline kernel (6.13+ has SM7325 SoC
+# support via sc7280.dtsi + sm7325.dtsi) with the same toolchain?
+# NOTE: mainline has NO xiaomi-zijin device tree yet, only
+# sm7325-nothing-spacewar.dts. So this builds Image + sm7325 dtbs to prove the
+# baseline; booting zijin still needs a ported dts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Linux ref (tag or branch)"
+        required: false
+        default: "v6.18"
+      defconfig:
+        description: "arm64 defconfig"
+        required: false
+        default: "defconfig"
+  push:
+    paths:
+      - ".github/workflows/build-mainline.yml"
+
+jobs:
+  mainline:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 220
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: true
+
+      - name: Install build dependencies
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -o pipefail
+          APT_OPTS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=25
+                    -o Acquire::https::Timeout=25 -o Acquire::ForceIPv4=true)
+          ok=0
+          for i in 1 2 3; do
+            if timeout 420 sudo apt-get "${APT_OPTS[@]}" update; then ok=1; break; fi
+            echo "::warning::apt update retry $i"; sleep 15
+          done
+          [ "$ok" = "1" ] || { echo "::error::apt update failed"; exit 1; }
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev libelf-dev libncurses-dev \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler \
+            cpio rsync kmod python3 zip unzip xz-utils zstd lz4 dwarves \
+            zlib1g-dev libyaml-dev perl git
+          gcc-aarch64-linux-gnu-gcc --version | awk 'NR==1'
+
+      - name: Clone mainline
+        timeout-minutes: 25
+        run: |
+          git clone --depth=1 --branch "${{ github.event.inputs.ref || 'v6.18' }}" \
+            https://github.com/torvalds/linux.git linux
+          cd linux
+          git log -1 --format='%h %s'
+          make -s ARCH=arm64 kernelversion
+          echo "--- sm7325 dts present: ---"
+          ls arch/arm64/boot/dts/qcom/ | grep -i 'sm7325\|spacewar' || echo "none"
+
+      - name: Build Image + dtbs
+        timeout-minutes: 170
+        shell: bash
+        run: |
+          set -o pipefail
+          cd linux
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          make "${{ github.event.inputs.defconfig || 'defconfig' }}"
+          make -j"$(nproc)" Image dtbs 2>&1 | tail -40
+          echo "=== result ==="
+          ls -lh arch/arm64/boot/Image
+          ls -lh arch/arm64/boot/dts/qcom/sm7325-*.dtb || true
+
+      - name: Upload artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mainline-kernel-${{ github.run_number }}
+          path: |
+            linux/arch/arm64/boot/Image
+            linux/arch/arm64/boot/dts/qcom/sm7325-*.dtb
+          retention-days: 7
+          if-no-files-found: error
