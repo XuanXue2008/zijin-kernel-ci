@@ -385,6 +385,66 @@ jobs:
           print('namei.c: round 10 state backport applied, grew', len(s))
           PYEOF
 
+      - name: Fix SUSFS 2.3.0 rejects - round 11 readdir.c SUS_PATH hooks (5.4 layout)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'fs/readdir.c'
+          s = open(p).read()
+          if 'goto orig_flow' in s and s.count('path_err = susfs_get_data_path') >= 3 and 'compat_filldir' in s:
+              pass
+          DECL = ('#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tint path_err = -EINVAL;\n\tstruct path path;\n#endif\n')
+          BLOCK = ('#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n'
+                   '\tif (f.file->f_inode->i_sb->s_magic == FUSE_SUPER_MAGIC) {\n'
+                   '\t\tpath_err = susfs_get_data_path(&path);\n'
+                   '\t\tif (!path_err) {\n'
+                   '\t\t\tbuf.sb = path.dentry->d_inode->i_sb;\n'
+                   '\t\t\tgoto orig_flow;\n'
+                   '\t\t}\n'
+                   '\t}\n'
+                   '\tbuf.sb = f.file->f_inode->i_sb;\n\norig_flow:\n#endif\n')
+          PUT = '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tif (!path_err)\n\t\tpath_put(&path);\n#endif\n'
+          def patch_syscall(s, start_marker, end_marker):
+              i = s.index(start_marker); j = s.index(end_marker, i + 1)
+              seg = s[i:j]
+              a = '\tint error;\n'
+              if 'path_err = -EINVAL' not in seg.split('iterate_dir')[0]:
+                  assert seg.count(a) == 1, start_marker
+                  seg = seg.replace(a, a + DECL, 1)
+                  b = '\tif (!f.file)\n\t\treturn -EBADF;\n\n\terror = iterate_dir(f.file, &buf.ctx);\n'
+                  assert seg.count(b) == 1, (start_marker, 'block')
+                  seg = seg.replace(b, '\tif (!f.file)\n\t\treturn -EBADF;\n\n' + BLOCK + '\n\terror = iterate_dir(f.file, &buf.ctx);\n', 1)
+                  c = '\tfdput_pos(f);\n\treturn error;\n'
+                  assert seg.count(c) == 1, (start_marker, 'tail')
+                  seg = seg.replace(c, '\tfdput_pos(f);\n' + PUT + '\treturn error;\n', 1)
+              return s[:i] + seg + s[j:]
+          s = patch_syscall(s, 'SYSCALL_DEFINE3(getdents, unsigned int, fd,', 'struct getdents_callback64 {')
+          s = patch_syscall(s, 'int ksys_getdents64(unsigned int fd,', 'SYSCALL_DEFINE3(getdents64, unsigned int, fd,')
+          old = '\tstruct compat_linux_dirent __user *current_dir;\n\tstruct compat_linux_dirent __user *previous;\n'
+          if '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tstruct super_block *sb;\n#endif\n\tstruct compat_linux_dirent __user *previous;' not in s:
+              assert s.count(old) == 1, 'compat_getdents_callback anchor'
+              s = s.replace(old, '\tstruct compat_linux_dirent __user *current_dir;\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tstruct super_block *sb;\n#endif\n\tstruct compat_linux_dirent __user *previous;\n', 1)
+          i = s.index('static int compat_filldir('); j = s.index('COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,', i)
+          seg = s[i:j]
+          if '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tstruct inode *inode;\n#endif' not in seg:
+              old = '\tcompat_ulong_t d_ino;\n'
+              assert seg.count(old) == 1, 'compat_filldir d_ino'
+              seg = seg.replace(old, old + '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tstruct inode *inode;\n#endif\n', 1)
+              blk = ('#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n'
+                     '\tinode = ilookup(buf->sb, ino);\n'
+                     '\tif (!inode) {\n\t\tgoto orig_flow;\n\t}\n'
+                     '\tif (susfs_is_inode_sus_path(inode)) {\n\t\tiput(inode);\n\t\treturn 0;\n\t}\n'
+                     '\tiput(inode);\norig_flow:\n#endif\n')
+              old2 = '\tdirent = buf->current_dir;\n'
+              assert seg.count(old2) == 1, 'compat_filldir current_dir'
+              seg = seg.replace(old2, blk + old2, 1)
+              s = s[:i] + seg + s[j:]
+          s = patch_syscall(s, 'COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,', '\n#endif')
+          open(p, 'w').write(s)
+          print('readdir.c round 11 applied; size', len(s))
+          PYEOF
+
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
         run: |
