@@ -39,11 +39,11 @@
 | # | 现象 | 根因 | 修法 |
 |---|---|---|---|
 | 1 | Build 2 分钟就挂，`aarch64-linux-gnu-gcc not found` | proton-clang 不含 GCC，只含 LLVM + ld 软链 | apt 装 `gcc-aarch64-linux-gnu`，clang 走绝对路径 |
-| 2 | `coresight-byte-cntr.c:642: too few arguments to function call, expected 3, have 2` | 小米树里 `usb_qdss.h` 的声明是 `(c, n_wr, n_rd)`，但调用只传了 2 个；两个文件改动不同步，官方没编过这一支 | 脚本 stage 0 里 sed 补齐第三个参数，幂等 |
+| 2 | ~~`coresight-byte-cntr.c:642: too few arguments ... expected 3, have 2`~~ | **误判，已撤销。** 当时配置残缺，`CONFIG_USB_F_QDSS` 没开，`usb_qdss.h` 走了 `#else` 的 3 参数 stub；补齐 GKI 配置后走 2 参数真身，原调用本来就对。当时的 sed 补丁反而导致 run #6 报 `too many arguments` | 删掉补丁，不动源码 |
 
 | 3 | vmlinux 链接失败：`undefined reference to msm_spare_read / qtee_shmbridge_deregister / qcom_clk_dump / qcom_smem_get` | 只合并了 `_QGKI.config`，**漏掉 `_GKI.config`**。后者才是提供 QCOM_SMEM / QTI_TEE / PINCTRL 核心服务的一层，`sdhci-msm`、`tz_log`、`adreno` 这些 built-in 驱动调用它们时全部悬空 | 按官方顺序合并 `gki_defconfig → GKI.config → QGKI.config` |
 
-坑 #2 值得记一笔：它说明 MiCode 这个分支**不是一个可编译快照**。后续大概率还会撞到同类"声明/调用漂移"，脚本的 stage 0 就是给这类补丁预留的位置。
+坑 #2 的教训：**在配置没补齐之前看到的"源码 bug"可能是假象。** 条件编译会切换声明形态，缺一个 CONFIG 就能让正确的调用看起来像错的。先修配置，再谈改源码。
 
 
 ## 用法

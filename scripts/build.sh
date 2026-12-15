@@ -63,19 +63,6 @@ for _f in ${FRAGMENTS}; do
 done
 log "kernel : $(make kernelversion 2>/dev/null) @ $(git rev-parse --short HEAD 2>/dev/null || echo tarball)"
 
-# --- 0. known breakage in the OSS drop --------------------------------------
-# Xiaomi's tree has calls and declarations that drifted apart; it was evidently
-# never built from this exact snapshot. Each fix is guarded so re-runs are safe.
-log "stage 0/4: known-issue patches"
-BC=drivers/hwtracing/coresight/coresight-byte-cntr.c
-if [ -f "${BC}" ] && grep -q 'usb_qdss_alloc_req(ch, USB_BUF_NUM);' "${BC}"; then
-  sed -i 's/usb_qdss_alloc_req(ch, USB_BUF_NUM);/usb_qdss_alloc_req(ch, USB_BUF_NUM, USB_BUF_NUM);/' "${BC}"
-  log "  patched ${BC} -> usb_qdss_alloc_req arity 2 -> 3 (matches usb_qdss.h)"
-else
-  log "  ${BC}: arity fix not needed"
-fi
-
-
 # 5.4 does not understand LLVM=1; and we intentionally let Kbuild derive
 # ld/ar/nm/objcopy from CROSS_COMPILE so GNU binutils handles the ELF side.
 MAKE_ARGS=(

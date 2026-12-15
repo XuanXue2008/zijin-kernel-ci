@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KERNEL_REPO: https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git
+  KERNEL_REPO: https://github.com/XuanXue2008/Xiaomi_Kernel_OpenSource.git
   KERNEL_BRANCH: zijin-s-oss
 
 jobs:
