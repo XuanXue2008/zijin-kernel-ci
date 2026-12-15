@@ -668,6 +668,38 @@ jobs:
           print('created net/core/sock_destructor.h')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 12)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          # 1) random.h: one-arg add_interrupt_randomness + random_init decl
+          p = 'include/linux/random.h'
+          s = open(p).read()
+          old = 'extern void add_interrupt_randomness(int irq, int irq_flags) __latent_entropy;'
+          new = 'extern void add_interrupt_randomness(int irq) __latent_entropy;'
+          if old in s:
+              s = s.replace(old, new, 1)
+              print('random.h: add_interrupt_randomness -> 1 arg')
+          if 'int random_init(' not in s:
+              k = s.rfind('#endif /* _LINUX_RANDOM_H */')
+              if k > 0:
+                  s = s[:k] + 'int random_init(const char *command_line);\n\n' + s[k:]
+                  print('random.h: added random_init decl')
+          open(p, 'w').write(s)
+
+          # 2) random.c: 1-arg definition + random_init wrapper
+          p = 'drivers/char/random.c'
+          s = open(p).read()
+          if 'void add_interrupt_randomness(int irq, int irq_flags)' in s:
+              s = s.replace('void add_interrupt_randomness(int irq, int irq_flags)', 'void add_interrupt_randomness(int irq)', 1)
+              print('random.c: add_interrupt_randomness -> 1 arg')
+          if 'int random_init(const char *command_line)' not in s:
+              s += '\nint random_init(const char *command_line)\n{\n\treturn rand_initialize();\n}\n'
+              print('random.c: added random_init wrapper')
+          open(p, 'w').write(s)
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
