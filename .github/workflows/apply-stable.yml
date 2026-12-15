@@ -351,6 +351,32 @@ jobs:
           print('binder.c: reverted to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 6)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import re
+
+          p = 'drivers/android/binder.c'
+          s = open(p).read()
+          n = 0
+          s2, k = re.subn(r'security_binder_transfer_binder\(proc->tsk, target_proc->tsk\)',
+                          'security_binder_transfer_binder(proc->tsk->cred, target_proc->tsk->cred)', s)
+          n += k; s = s2
+          s2, k = re.subn(r'security_binder_transfer_file\(proc->tsk, target_proc->tsk, file\)',
+                          'security_binder_transfer_file(proc->tsk->cred, target_proc->tsk->cred, file)', s)
+          n += k; s = s2
+          s2, k = re.subn(r'security_binder_transaction\(proc->tsk,(\s+)target_proc->tsk\)',
+                          r'security_binder_transaction(proc->tsk->cred,\1target_proc->tsk->cred)', s)
+          n += k; s = s2
+          s2, k = re.subn(r'security_binder_set_context_mgr\(proc->tsk\)',
+                          'security_binder_set_context_mgr(proc->tsk->cred)', s)
+          n += k; s = s2
+          open(p, 'w').write(s)
+          print('binder.c: adapted LSM cred args, replacements=', n)
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
