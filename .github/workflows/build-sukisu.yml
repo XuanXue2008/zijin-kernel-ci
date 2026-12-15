@@ -1,0 +1,234 @@
+name: Build zijin kernel + SukiSU-Ultra (SUSFS built-in)
+
+# Xiaomi Civi 1S (zijin) 5.4.86 + SukiSU-Ultra 'builtin' branch.
+# The builtin ref of SukiSU-Nova/SukiSU-Nova carries SUSFS source-integrated
+# (Kconfig has KSU_SUSFS_* options), i.e. the strongest root hiding path,
+# unlike KernelSU-Next legacy which would need a SUSFS patch written for the
+# old KernelSU layout (allowlist.c / ksud.c / throne_tracker.c).
+
+on:
+  workflow_dispatch:
+    inputs:
+      sukisu_ref:
+        description: "SukiSU-Nova ref (branch/tag). 'builtin' = SUSFS integrated"
+        required: false
+        default: "builtin"
+      build_modules:
+        description: "Also build modules (techpack audio/camera/display)"
+        type: boolean
+        required: false
+        default: false
+  push:
+    paths:
+      - ".github/workflows/build-sukisu.yml"
+
+concurrency:
+  group: zijin-sukisu-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KERNEL_REPO: https://github.com/XuanXue2008/Xiaomi_Kernel_OpenSource.git
+  KERNEL_BRANCH: zijin-s-oss
+
+jobs:
+  sukisu:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+
+    steps:
+      - name: Checkout CI repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: true
+
+      - name: Install build dependencies
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -o pipefail
+          APT_OPTS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=25
+                    -o Acquire::https::Timeout=25 -o Acquire::ForceIPv4=true)
+          ok=0
+          for i in 1 2 3; do
+            echo "::group::apt-get update (attempt $i)"
+            if timeout 420 sudo apt-get "${APT_OPTS[@]}" update; then ok=1; break; fi
+            echo "::endgroup::"
+            echo "::warning::apt-get update attempt $i failed/timed out, retrying in 15s"
+            sleep 15
+          done
+          [ "$ok" = "1" ] || { echo "::error::apt-get update failed after 3 attempts"; exit 1; }
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev libelf-dev \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libncurses-dev device-tree-compiler cpio rsync kmod \
+            python3 python-is-python3 zip unzip xz-utils zstd lz4 \
+            dwarves zlib1g-dev libyaml-dev perl curl git
+          echo "versions ok"
+
+      - name: Cache toolchain
+        id: cache-tc
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: proton-clang-r12-v1
+
+      - name: Fetch proton-clang (clang 13.0.0)
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: |
+          mkdir -p toolchain
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/proton-clang
+          rm -rf toolchain/proton-clang/.git
+
+      - name: Verify toolchain
+        run: |
+          chmod -R +x toolchain/proton-clang/bin || true
+          toolchain/proton-clang/bin/clang --version 2>&1 | awk 'NR<=2'
+          /usr/bin/aarch64-linux-gnu-gcc --version 2>&1 | awk 'NR==1'
+          echo "toolchain probe ok"
+
+      - name: Clone kernel source
+        timeout-minutes: 20
+        run: |
+          git clone --depth=1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
+          cd kernel
+          echo "head: $(git rev-parse --short HEAD)"
+          echo "kernelversion: $(make -s kernelversion 2>/dev/null || echo unknown)"
+
+      - name: Integrate SukiSU-Ultra (SUSFS built-in)
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd kernel
+          REF="${{ github.event.inputs.sukisu_ref || 'builtin' }}"
+          echo "SukiSU-Nova ref: $REF"
+          curl -LSs "https://raw.githubusercontent.com/ShirkNeko/SukiSU-Ultra/builtin/kernel/setup.sh" -o /tmp/sukisu_setup.sh
+          sh /tmp/sukisu_setup.sh "$REF"
+          echo "--- integration state ---"
+          readlink -f drivers/kernelsu
+          grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
+          echo "--- Kconfig SUSFS options (count) ---"
+          grep -ci "SUSFS" drivers/kernelsu/Kconfig || true
+          printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n' > ksu.config
+          cat ksu.config
+
+      - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import os
+          p = 'fs/namespace.c'
+          s = open(p).read()
+          if 'int path_umount(' not in s:
+              anchor = 'static bool is_mnt_ns_file('
+              assert anchor in s, 'is_mnt_ns_file anchor missing'
+              add = (
+                  'static int can_umount(const struct path *path, int flags)\n'
+                  '{\n'
+                  '\tstruct mount *mnt = real_mount(path->mnt);\n'
+                  '\n'
+                  '\tif (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))\n'
+                  '\t\treturn -EINVAL;\n'
+                  '\tif (!may_mount())\n'
+                  '\t\treturn -EPERM;\n'
+                  '\tif (path->dentry != path->mnt->mnt_root)\n'
+                  '\t\treturn -EINVAL;\n'
+                  '\tif (!check_mnt(mnt))\n'
+                  '\t\treturn -EINVAL;\n'
+                  '\tif (mnt->mnt.mnt_flags & MNT_LOCKED)\n'
+                  '\t\treturn -EINVAL;\n'
+                  '\tif (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))\n'
+                  '\t\treturn -EPERM;\n'
+                  '\treturn 0;\n'
+                  '}\n'
+                  '\n'
+                  'int path_umount(struct path *path, int flags)\n'
+                  '{\n'
+                  '\tstruct mount *mnt = real_mount(path->mnt);\n'
+                  '\tint ret;\n'
+                  '\n'
+                  '\tret = can_umount(path, flags);\n'
+                  '\tif (!ret)\n'
+                  '\t\tret = do_umount(mnt, flags);\n'
+                  '\tdput(path->dentry);\n'
+                  '\tmntput_no_expire(mnt);\n'
+                  '\treturn ret;\n'
+                  '}\n'
+                  '\n'
+              )
+              s = s.replace(anchor, add + anchor, 1)
+              open(p, 'w').write(s)
+              print('inserted can_umount + path_umount into fs/namespace.c')
+          else:
+              print('path_umount already present')
+          h = 'fs/internal.h'
+          t = open(h).read()
+          if 'int path_umount(' not in t:
+              t = t.replace('extern void __init mnt_init(void);',
+                            'extern void __init mnt_init(void);\nint path_umount(struct path *path, int flags);', 1)
+              open(h, 'w').write(t)
+              print('declared path_umount in fs/internal.h')
+          else:
+              print('internal.h already declares it')
+          PYEOF
+
+      - name: Build
+        timeout-minutes: 290
+        shell: bash
+        run: |
+          set -o pipefail
+          export CLANG="$PWD/toolchain/proton-clang/bin/clang"
+          export FRAGMENTS="arch/arm64/configs/vendor/zijin_GKI.config arch/arm64/configs/vendor/zijin_QGKI.config ksu.config"
+          export BUILD_MODULES="${{ github.event.inputs.build_modules == 'true' && '1' || '0' }}"
+          bash scripts/build.sh 2>&1 | tee dist-build.log
+
+      - name: Verify KSU + SUSFS present
+        run: |
+          echo "--- ksu config lines ---"
+          grep -E '^CONFIG_KSU' kernel/dist/kernel.config | awk 'NR<=30' || true
+          grep -q '^CONFIG_KSU=y' kernel/dist/kernel.config || { echo "::error::CONFIG_KSU not enabled"; exit 1; }
+          grep -q '^CONFIG_KSU_SUSFS=y' kernel/dist/kernel.config || { echo "::error::CONFIG_KSU_SUSFS not enabled"; exit 1; }
+          echo "--- SUSFS symbols in System.map ---"
+          grep -m8 -i 'susfs' kernel/dist/System.map || echo "(no susfs symbol grep)"
+          ls -lh kernel/dist/Image
+
+      - name: Upload artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zijin-kernel-sukisu-${{ github.run_number }}
+          path: |
+            kernel/dist/Image
+            kernel/dist/kernel.config
+            kernel/dist/System.map
+            kernel/dist/vmlinux
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zijin-sukisu-failure-logs-${{ github.run_number }}
+          path: |
+            kernel/dist/*.log
+            kernel/dist/kernel.config
+            dist-build.log
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Show error tail
+        if: failure()
+        run: |
+          echo "===== dist-build.log (tail 120) ====="
+          tail -120 dist-build.log 2>/dev/null || true
