@@ -63,6 +63,34 @@ for _f in ${FRAGMENTS}; do
 done
 log "kernel : $(make kernelversion 2>/dev/null) @ $(git rev-parse --short HEAD 2>/dev/null || echo tarball)"
 
+# --- 0. repair dangling symlinks from the Android tree layout ----------------
+# techpack/audio ships symlinks whose targets are relative paths into a full
+# Android checkout: ../../../../../kernel/msm-5.4/drivers/... . This CI repo IS
+# the kernel, so those dangle and clang reports "file not found" for headers
+# that actually exist. Re-point them at the same files inside this tree.
+log "stage 0/4: repair Android-tree symlinks"
+python3 - <<'PYEOF'
+import os
+marker = '/kernel/msm-5.4/'
+fixed = 0
+for root, dirs, files in os.walk('.'):
+    dirs[:] = [d for d in dirs if not (root == '.' and d == '.git')]
+    for name in list(dirs) + list(files):
+        p = os.path.join(root, name)
+        if not os.path.islink(p) or os.path.exists(p):
+            continue
+        t = os.readlink(p)
+        if marker not in t:
+            continue
+        sub = t.split(marker, 1)[1]
+        rel = os.path.relpath(sub, os.path.dirname(p))
+        os.unlink(p)
+        os.symlink(rel, p)
+        print('  fixed %s -> %s' % (p, rel))
+        fixed += 1
+print('  symlinks repaired:', fixed)
+PYEOF
+
 # 5.4 does not understand LLVM=1; and we intentionally let Kbuild derive
 # ld/ar/nm/objcopy from CROSS_COMPILE so GNU binutils handles the ELF side.
 MAKE_ARGS=(
