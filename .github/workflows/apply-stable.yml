@@ -828,6 +828,31 @@ jobs:
               print('neighbour.c: WARN anchor not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 17)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+
+          # 1) revert random32.c & hid-plantronics.c to base
+          subprocess.run(['git', 'checkout', '--', 'lib/random32.c', 'drivers/hid/hid-plantronics.c'], check=True)
+          print('reverted lib/random32.c drivers/hid/hid-plantronics.c to base')
+
+          # 2) net/core/filter.c: add BPF_SKB_MAX_LEN define
+          p = 'net/core/filter.c'
+          s = open(p).read()
+          if '#define BPF_SKB_MAX_LEN' not in s:
+              anchor = 'BPF_CALL_4(bpf_skb_adjust_room, struct sk_buff *, skb, s32,'
+              k = s.find(anchor)
+              if k > 0:
+                  s = s[:k] + '#define BPF_SKB_MAX_LEN SKB_MAX_ALLOC\n\n' + s[k:]
+                  open(p, 'w').write(s)
+                  print('filter.c: added BPF_SKB_MAX_LEN define')
+              else:
+                  print('filter.c: WARN anchor not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
