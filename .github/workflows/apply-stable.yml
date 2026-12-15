@@ -715,6 +715,49 @@ jobs:
                   print('random.h: added add_hwgenerator_randomness decl')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 14)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          # 1) random.c: fix ACTUAL definition (not the comment) to 1-arg
+          p = 'drivers/char/random.c'
+          s = open(p).read()
+          old = '\nvoid add_interrupt_randomness(int irq, int irq_flags)\n{'
+          new = '\nvoid add_interrupt_randomness(int irq)\n{'
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('random.c: real definition -> 1 arg')
+          else:
+              print('random.c: WARN definition anchor not found')
+
+          # 2) net/core/dev.c: move misplaced TLS RX block from sync_upper to fix_features
+          p = 'net/core/dev.c'
+          s = open(p).read()
+          blk = ('\tif ((features & NETIF_F_HW_TLS_RX) && !(features & NETIF_F_RXCSUM)) {\n'
+                 '\t\tnetdev_dbg(dev, "Dropping TLS RX HW offload feature since no RXCSUM feature.\\n");\n'
+                 '\t\tfeatures &= ~NETIF_F_HW_TLS_RX;\n'
+                 '\t}\n')
+          # remove from sync_upper (the one right before return features in that function)
+          i = s.find('netdev_sync_upper_features(struct net_device *lower,')
+          j = s.find('return features;', i)
+          seg = s[i:j]
+          if blk in seg:
+              seg = seg.replace(blk, '', 1)
+              s = s[:i] + seg + s[j:]
+              print('dev.c: removed misplaced TLS RX block from sync_upper')
+              # add into netdev_fix_features before its return
+              k = s.find('netdev_fix_features(struct net_device *dev,')
+              m = s.find('\treturn features;\n}', k)
+              if m > 0:
+                  s = s[:m] + '\n' + blk + s[m:]
+                  print('dev.c: inserted TLS RX block into netdev_fix_features')
+              else:
+                  print('dev.c: WARN fix_features return anchor not found')
+          open(p, 'w').write(s)
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
