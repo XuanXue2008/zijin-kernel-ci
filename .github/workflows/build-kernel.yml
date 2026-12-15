@@ -53,9 +53,22 @@ jobs:
           swap-storage: true
 
       - name: Install build dependencies
+        timeout-minutes: 20
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          set -o pipefail
+          APT_OPTS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=25
+                    -o Acquire::https::Timeout=25 -o Acquire::ForceIPv4=true)
+          ok=0
+          for i in 1 2 3; do
+            echo "::group::apt-get update (attempt $i)"
+            if timeout 420 sudo apt-get "${APT_OPTS[@]}" update; then ok=1; break; fi
+            echo "::endgroup::"
+            echo "::warning::apt-get update attempt $i failed/timed out, retrying in 15s"
+            sleep 15
+          done
+          [ "$ok" = "1" ] || { echo "::error::apt-get update failed after 3 attempts"; exit 1; }
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
             bc bison flex build-essential libssl-dev libelf-dev \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             libncurses-dev device-tree-compiler cpio rsync kmod \
@@ -74,6 +87,7 @@ jobs:
 
       - name: Fetch proton-clang (clang 13.0.0)
         if: steps.cache-tc.outputs.cache-hit != 'true'
+        timeout-minutes: 15
         run: |
           mkdir -p toolchain
           git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/proton-clang
@@ -89,6 +103,7 @@ jobs:
           /usr/bin/aarch64-linux-gnu-ld --version | head -1
 
       - name: Clone kernel source
+        timeout-minutes: 20
         run: |
           git clone --depth=1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
           cd kernel
@@ -97,6 +112,7 @@ jobs:
           ls arch/arm64/configs/vendor/ | grep -i zijin
 
       - name: Build
+        timeout-minutes: 290
         run: |
           set -o pipefail
           export CLANG="$PWD/toolchain/proton-clang/bin/clang"
