@@ -1,23 +1,14 @@
-name: Build zijin kernel + SUSFS (KernelSU 0.9.5)
+name: Build zijin kernel + KernelSU-Next SUSFS (modern)
 
-# Xiaomi Civi 1S (zijin) 5.4.86 + SukiSU-Ultra 'builtin' branch.
-# The builtin ref of SukiSU-Nova/SukiSU-Nova carries SUSFS source-integrated
-# (Kconfig has KSU_SUSFS_* options), i.e. the strongest root hiding path,
-# unlike KernelSU-Next legacy which would need a SUSFS patch written for the
-# old KernelSU layout (allowlist.c / ksud.c / throne_tracker.c).
+# Xiaomi Civi 1S (zijin) 5.4.86 + KernelSU-Next v3.4.0 legacy (non-GKI)
+#   Source : wshamroukh/KernelSU-Next-SUSFS-kernelv4.19 @ ksun-v3.4.0-legacy-susfs-v2.3.0
+#            (modern KernelSU-Next new layout + SUSFS v2.3.0 support in kernel/Kconfig)
+#   Kernel : kafuuchino-s/susfs4ksu @ mix4-5.4  (SUSFS v2.3.0 ported to Linux 5.4)
+# Unlike the official KernelSU (non-GKI dropped after v0.9.5), this keeps a
+# modern manager/ksud and SUSFS hiding at the same time.
 
 on:
   workflow_dispatch:
-    inputs:
-      sukisu_ref:
-        description: "KernelSU ref (tag/branch); v0.9.5 = last non-GKI release, matches SUSFS v1.5.5"
-        required: false
-        default: "v0.9.5"
-      build_modules:
-        description: "Also build modules (techpack audio/camera/display)"
-        type: boolean
-        required: false
-        default: false
   push:
     paths:
       - ".github/workflows/build-sukisu.yml"
@@ -103,63 +94,51 @@ jobs:
           echo "head: $(git rev-parse --short HEAD)"
           echo "kernelversion: $(make -s kernelversion 2>/dev/null || echo unknown)"
 
-      - name: Integrate KernelSU v0.9.5 + SUSFS KernelSU patch
+      - name: Integrate KernelSU-Next v3.4.0 legacy + SUSFS source
         timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
           cd kernel
-          REF="${{ github.event.inputs.sukisu_ref || 'v0.9.5' }}"
-          echo "KernelSU ref: $REF"
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/v0.9.5/kernel/setup.sh" -o /tmp/ksu_setup.sh
-          sh /tmp/ksu_setup.sh "$REF"
+          git clone --depth=1 -b ksun-v3.4.0-legacy-susfs-v2.3.0 \
+            https://github.com/wshamroukh/KernelSU-Next-SUSFS-kernelv4.19.git KernelSU
+          echo "KernelSU head: $(git -C KernelSU rev-parse --short HEAD)"
+          ln -sfn ../KernelSU/kernel drivers/kernelsu
+          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           echo "--- integration state ---"
           readlink -f drivers/kernelsu
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
-          G="https://gitlab.com/simonpunk/susfs4ksu/-/raw/kernel-5.4/kernel_patches"
-          curl -fsSL "$G/KernelSU/10_enable_susfs_for_ksu.patch" -o /tmp/ksu10.patch
-          echo "--- applying 10_enable_susfs_for_ksu.patch (inside KernelSU) ---"
-          cd KernelSU
-          set +e
-          patch -p1 --no-backup-if-mismatch < /tmp/ksu10.patch
-          rc=$?
-          set -e
-          echo "ksu10 patch rc=$rc"
-          find . -maxdepth 3 -name '*.rej' | awk 'NR<=20' || true
-          cd ..
           echo "--- Kconfig SUSFS options (count) ---"
           grep -ci "SUSFS" drivers/kernelsu/Kconfig || true
           printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n' > ksu.config
           cat ksu.config
 
-      - name: Apply SUSFS kernel-5.4 patches + static_call compat
+      - name: Apply SUSFS v2.3.0 Linux-5.4 port patches
         timeout-minutes: 15
         shell: bash
         run: |
           set -o pipefail
           cd kernel
-          G="https://gitlab.com/simonpunk/susfs4ksu/-/raw/kernel-5.4/kernel_patches"
-          mkdir -p /tmp/susfs
-          curl -fsSL "$G/50_add_susfs_in_kernel-5.4.patch" -o /tmp/susfs/50.patch
-          curl -fsSL "$G/fs/susfs.c" -o /tmp/susfs/susfs.c
-          curl -fsSL "$G/fs/sus_su.c" -o /tmp/susfs/sus_su.c
-          curl -fsSL "$G/include/linux/susfs.h" -o /tmp/susfs/susfs.h
-          curl -fsSL "$G/include/linux/susfs_def.h" -o /tmp/susfs/susfs_def.h
-          curl -fsSL "$G/include/linux/sus_su.h" -o /tmp/susfs/sus_su.h
-          cp /tmp/susfs/susfs.c fs/susfs.c
-          cp /tmp/susfs/sus_su.c fs/sus_su.c
-          cp /tmp/susfs/susfs.h include/linux/susfs.h
-          cp /tmp/susfs/susfs_def.h include/linux/susfs_def.h
-          cp /tmp/susfs/sus_su.h include/linux/sus_su.h
-          echo "--- applying 50_add_susfs_in_kernel-5.4.patch ---"
+          G="https://raw.githubusercontent.com/kafuuchino-s/susfs4ksu/mix4-5.4/kernel_patches"
+          mkdir -p /tmp/susfs2
+          curl -fsSL "$G/50_add_susfs_in_gki-android12-5.10.patch" -o /tmp/susfs2/50.patch
+          curl -fsSL "$G/fs/susfs.c" -o /tmp/susfs2/susfs.c
+          curl -fsSL "$G/include/linux/susfs.h" -o /tmp/susfs2/susfs.h
+          curl -fsSL "$G/include/linux/susfs_def.h" -o /tmp/susfs2/susfs_def.h
+          head -3 /tmp/susfs2/susfs.h
+          cp /tmp/susfs2/susfs.c fs/susfs.c
+          cp /tmp/susfs2/susfs.h include/linux/susfs.h
+          cp /tmp/susfs2/susfs_def.h include/linux/susfs_def.h
+          echo "--- applying 50_add_susfs_in_gki-android12-5.10.patch ---"
           set +e
-          patch -p1 --no-backup-if-mismatch < /tmp/susfs/50.patch
+          patch -p1 --no-backup-if-mismatch < /tmp/susfs2/50.patch
           rc=$?
           set -e
           echo "patch rc=$rc"
           find . -maxdepth 6 -name '*.rej' | awk 'NR<=30' || true
-          if [ "$rc" != "0" ]; then echo "::warning::susfs patch had rejects (see .rej list above)"; fi
-          echo "--- guard linux/static_call.h (5.10+) in SukiSU kernel_includes.h ---"
+          if [ "$rc" != "0" ]; then echo "::warning::susfs 2.3.0 patch had rejects"; fi
+          echo "--- guard linux/static_call.h (5.10+) in KernelSU kernel_includes.h if present ---"
           F=drivers/kernelsu/kernel_includes.h
           if [ -f "$F" ] && grep -q '^#include <linux/static_call.h>' "$F"; then
             python3 - "$F" <<'PYEOF'
@@ -173,47 +152,11 @@ jobs:
           PYEOF
           fi
 
-      - name: Fix SUSFS patch rejects (CAF 5.4 context drift)
-        shell: bash
-        run: |
-          cd kernel
-          python3 - <<'PYEOF'
-          p = 'fs/proc/task_mmu.c'
-          s = open(p).read()
-          if 'susfs_def.h' not in s:
-              needle = '#include <linux/pkeys.h>\n'
-              assert needle in s, 'pkeys.h include missing'
-              add = '#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n#include <linux/susfs_def.h>\n#endif\n'
-              s = s.replace(needle, needle + add, 1)
-              open(p, 'w').write(s)
-              print('task_mmu.c: inserted susfs_def.h include after pkeys.h')
-          else:
-              print('task_mmu.c: already has susfs_def.h')
-
-          p = 'include/linux/mount.h'
-          s = open(p).read()
-          if 'susfs_mnt_id_backup' not in s:
-              old = '\tANDROID_KABI_RESERVE(4);\n\tvoid *data;\n'
-              new = ('#ifdef CONFIG_KSU_SUSFS\n'
-                     '\tANDROID_KABI_USE(4, u64 susfs_mnt_id_backup);\n'
-                     '#else\n'
-                     '\tANDROID_KABI_RESERVE(4);\n'
-                     '#endif\n'
-                     '\tvoid *data;\n')
-              assert old in s, 'mount.h vfsmount pattern not found'
-              s = s.replace(old, new, 1)
-              open(p, 'w').write(s)
-              print('mount.h: replaced KABI_RESERVE(4) with susfs_mnt_id_backup')
-          else:
-              print('mount.h: already has susfs_mnt_id_backup')
-          PYEOF
-
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
         run: |
           cd kernel
           python3 - <<'PYEOF'
-          import os
           p = 'fs/namespace.c'
           s = open(p).read()
           if 'int path_umount(' not in s:
@@ -258,15 +201,6 @@ jobs:
               print('inserted can_umount + path_umount into fs/namespace.c')
           else:
               print('path_umount already present')
-          h = 'fs/internal.h'
-          t = open(h).read()
-          if 'int path_umount(' not in t:
-              t = t.replace('extern void __init mnt_init(void);',
-                            'extern void __init mnt_init(void);\nint path_umount(struct path *path, int flags);', 1)
-              open(h, 'w').write(t)
-              print('declared path_umount in fs/internal.h')
-          else:
-              print('internal.h already declares it')
           PYEOF
 
       - name: Build
@@ -276,7 +210,7 @@ jobs:
           set -o pipefail
           export CLANG="$PWD/toolchain/proton-clang/bin/clang"
           export FRAGMENTS="arch/arm64/configs/vendor/zijin_GKI.config arch/arm64/configs/vendor/zijin_QGKI.config ksu.config"
-          export BUILD_MODULES="${{ github.event.inputs.build_modules == 'true' && '1' || '0' }}"
+          export BUILD_MODULES="0"
           bash scripts/build.sh 2>&1 | tee dist-build.log
 
       - name: Verify KSU + SUSFS present
@@ -293,7 +227,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: zijin-kernel-sukisu-${{ github.run_number }}
+          name: zijin-kernel-ksun-susfs-${{ github.run_number }}
           path: |
             kernel/dist/Image
             kernel/dist/kernel.config
@@ -306,7 +240,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: zijin-sukisu-failure-logs-${{ github.run_number }}
+          name: zijin-susfs-failure-logs-${{ github.run_number }}
           path: |
             kernel/dist/*.log
             kernel/dist/kernel.config
