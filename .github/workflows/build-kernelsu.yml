@@ -1,0 +1,172 @@
+name: Build zijin kernel + KernelSU
+
+# Xiaomi Civi 1S (zijin) 5.4.86 CAF qGKI + KernelSU-Next (non-GKI, kernel 4.x-5.4)
+# Uses kprobe hooks: CONFIG_KPROBES / KPROBE_EVENTS / KALLSYMS_ALL are already =y
+# in the merged kernel config (verified in run #10's kernel.config).
+# KernelSU-Next 'legacy' branch = non-GKI support branch (manage with KernelSU-Next Manager).
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu_ref:
+        description: "KernelSU-Next ref (branch/tag/commit). default 'legacy' = non-GKI branch"
+        required: false
+        default: "legacy"
+      build_modules:
+        description: "Also build modules (techpack audio/camera/display)"
+        type: boolean
+        required: false
+        default: false
+  push:
+    paths:
+      - ".github/workflows/build-kernelsu.yml"
+
+concurrency:
+  group: zijin-ksu-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KERNEL_REPO: https://github.com/XuanXue2008/Xiaomi_Kernel_OpenSource.git
+  KERNEL_BRANCH: zijin-s-oss
+
+jobs:
+  ksu:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+
+    steps:
+      - name: Checkout CI repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: true
+
+      - name: Install build dependencies
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -o pipefail
+          APT_OPTS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=25
+                    -o Acquire::https::Timeout=25 -o Acquire::ForceIPv4=true)
+          ok=0
+          for i in 1 2 3; do
+            echo "::group::apt-get update (attempt $i)"
+            if timeout 420 sudo apt-get "${APT_OPTS[@]}" update; then ok=1; break; fi
+            echo "::endgroup::"
+            echo "::warning::apt-get update attempt $i failed/timed out, retrying in 15s"
+            sleep 15
+          done
+          [ "$ok" = "1" ] || { echo "::error::apt-get update failed after 3 attempts"; exit 1; }
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev libelf-dev \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libncurses-dev device-tree-compiler cpio rsync kmod \
+            python3 python-is-python3 zip unzip xz-utils zstd lz4 \
+            dwarves zlib1g-dev libyaml-dev perl curl git
+          echo "versions ok"
+
+      - name: Cache toolchain
+        id: cache-tc
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: proton-clang-r12-v1
+
+      - name: Fetch proton-clang (clang 13.0.0)
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: |
+          mkdir -p toolchain
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git toolchain/proton-clang
+          rm -rf toolchain/proton-clang/.git
+
+      - name: Verify toolchain
+        run: |
+          chmod -R +x toolchain/proton-clang/bin || true
+          toolchain/proton-clang/bin/clang --version 2>&1 | awk 'NR<=2'
+          /usr/bin/aarch64-linux-gnu-gcc --version 2>&1 | awk 'NR==1'
+          echo "toolchain probe ok"
+
+      - name: Clone kernel source
+        timeout-minutes: 20
+        run: |
+          git clone --depth=1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
+          cd kernel
+          echo "head: $(git rev-parse --short HEAD)"
+          echo "kernelversion: $(make -s kernelversion 2>/dev/null || echo unknown)"
+
+      - name: Integrate KernelSU-Next
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd kernel
+          REF="${{ github.event.inputs.ksu_ref || 'legacy' }}"
+          echo "KernelSU-Next ref: $REF"
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" -o /tmp/ksu_setup.sh
+          sh /tmp/ksu_setup.sh "$REF"
+          echo "--- integration state ---"
+          readlink -f drivers/kernelsu
+          grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
+          echo "--- Kconfig head ---"
+          head -30 drivers/kernelsu/Kconfig || true
+          printf 'CONFIG_KSU=y\n' > ksu.config
+          cat ksu.config
+
+      - name: Build
+        timeout-minutes: 290
+        shell: bash
+        run: |
+          set -o pipefail
+          export CLANG="$PWD/toolchain/proton-clang/bin/clang"
+          export FRAGMENTS="arch/arm64/configs/vendor/zijin_GKI.config arch/arm64/configs/vendor/zijin_QGKI.config ksu.config"
+          export BUILD_MODULES="${{ github.event.inputs.build_modules == 'true' && '1' || '0' }}"
+          bash scripts/build.sh 2>&1 | tee dist-build.log
+
+      - name: Verify KernelSU present
+        run: |
+          echo "--- ksu config lines ---"
+          grep -E '^CONFIG_KSU|KSU' kernel/dist/kernel.config | awk 'NR<=12' || true
+          grep -q '^CONFIG_KSU=y' kernel/dist/kernel.config || { echo "::error::CONFIG_KSU not enabled"; exit 1; }
+          echo "--- KernelSU symbols in System.map ---"
+          grep -m8 -i 'kernelsu\|ksu_' kernel/dist/System.map || echo "(no symbol grep match)"
+          ls -lh kernel/dist/Image
+
+      - name: Upload artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zijin-kernel-ksu-${{ github.run_number }}
+          path: |
+            kernel/dist/Image
+            kernel/dist/kernel.config
+            kernel/dist/System.map
+            kernel/dist/vmlinux
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zijin-ksu-failure-logs-${{ github.run_number }}
+          path: |
+            kernel/dist/*.log
+            kernel/dist/kernel.config
+            dist-build.log
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Show error tail
+        if: failure()
+        run: |
+          echo "===== dist-build.log (tail 120) ====="
+          tail -120 dist-build.log 2>/dev/null || true
+          tail -120 kernel/dist/build-image.log 2>/dev/null || true
