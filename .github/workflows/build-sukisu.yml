@@ -209,6 +209,24 @@ jobs:
               print('task_mmu.c: already has susfs_def.h')
           PYEOF
 
+      - name: Fix SUSFS 2.3.0 rejects - round 4 VMA_PAD_START fallback
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'fs/proc/task_mmu.c'
+          s = open(p).read()
+          if 'VMA_PAD_START' in s and '#define VMA_PAD_START' not in s:
+              needle = '#include <linux/susfs_def.h>'
+              assert needle in s, 'susfs_def include missing'
+              add = needle + '\n\n#ifndef VMA_PAD_START\n#define VMA_PAD_START(vma) ((vma)->vm_end)\n#endif'
+              s = s.replace(needle, add, 1)
+              open(p, 'w').write(s)
+              print('task_mmu.c: added VMA_PAD_START fallback (= vm_end)')
+          else:
+              print('task_mmu.c: VMA_PAD_START fallback not needed/already there')
+          PYEOF
+
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
         run: |
