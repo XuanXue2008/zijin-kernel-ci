@@ -152,6 +152,27 @@ jobs:
           PYEOF
           fi
 
+      - name: Fix SUSFS 2.3.0 rejects - round 1 selinux hooks
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'security/selinux/hooks.c'
+          s = open(p).read()
+          if 'extern bool ksu_selinux_hide_running' not in s:
+              needle = '/* SECMARK reference count */'
+              assert needle in s, 'SECMARK anchor missing'
+              add = ('#ifdef CONFIG_KSU_SUSFS\n'
+                     'extern struct selinux_state fake_state;\n'
+                     'extern bool ksu_selinux_hide_running __read_mostly;\n'
+                     '#endif\n\n')
+              s = s.replace(needle, add + needle, 1)
+              open(p, 'w').write(s)
+              print('selinux hooks.c: added SUSFS externs')
+          else:
+              print('selinux hooks.c: already has externs')
+          PYEOF
+
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
         run: |

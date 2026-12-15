@@ -1,0 +1,102 @@
+name: Probe 5.4.y stable merge (5.4.86 -> 5.4.302)
+
+# Applies kernel.org incremental stable patches (5.4.87 ... 5.4.302) on top of
+# the CAF zijin-s-oss tree and reports how many hunks/files reject, WITHOUT
+# pushing anything. Probe only: decide whether a real merge is workable.
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "current 5.4.x base"
+        required: false
+        default: "86"
+      to:
+        description: "target 5.4.x"
+        required: false
+        default: "302"
+  push:
+    paths:
+      - ".github/workflows/merge-stable.yml"
+
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: true
+
+      - name: Install tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends patch xz-utils curl git
+
+      - name: Clone kernel (CAF zijin-s-oss)
+        run: |
+          git clone --depth=1 --branch zijin-s-oss \
+            https://github.com/XuanXue2008/Xiaomi_Kernel_OpenSource.git kernel
+          head -4 kernel/Makefile | awk 'NR<=4'
+
+      - name: Apply 5.4.y incremental patches (probe)
+        timeout-minutes: 100
+        shell: bash
+        run: |
+          set -u
+          cd kernel
+          FROM="${{ github.event.inputs.from || '86' }}"
+          TO="${{ github.event.inputs.to || '302' }}"
+          ok=0; failed=0
+          : > /tmp/fail-versions.txt
+          for n in $(seq $((FROM+1)) $TO); do
+            prev=$((n-1))
+            url="https://cdn.kernel.org/pub/linux/kernel/v5.x/incr/patch-5.4.${prev}-${n}.xz"
+            if ! curl -fsSL --retry 2 -m 120 "$url" -o /tmp/p.xz; then
+              echo "DLFAIL 5.4.$n"
+              failed=$((failed+1)); echo "5.4.$n DLFAIL" >> /tmp/fail-versions.txt
+              continue
+            fi
+            if xz -dc /tmp/p.xz | patch -p1 --forward --batch --no-backup-if-mismatch > /tmp/p.log 2>&1; then
+              ok=$((ok+1))
+            else
+              failed=$((failed+1))
+              echo "FAIL 5.4.$n  hunks_failed=$(grep -c FAILED /tmp/p.log || true)"
+              echo "5.4.$n FAILHUNKS=$(grep -c FAILED /tmp/p.log || true)" >> /tmp/fail-versions.txt
+            fi
+          done
+          echo "=== summary: applied=$ok failed=$failed ==="
+          REJ=$(find . -name '*.rej' | wc -l)
+          echo "rej_files=$REJ"
+          find . -name '*.rej' | sort > /tmp/rej-files.txt
+          awk 'NR<=150' /tmp/rej-files.txt
+          cat /tmp/fail-versions.txt | awk 'NR<=80'
+          echo "--- generating reject report ---"
+          {
+            echo "applied=$ok failed=$failed rej_files=$REJ"
+            echo "--- failed versions ---"
+            cat /tmp/fail-versions.txt
+            echo "--- rej files ---"
+            cat /tmp/rej-files.txt
+          } > /tmp/rej-summary.txt
+          cat /tmp/fail-versions.txt /tmp/rej-files.txt > /tmp/rej-report.txt
+          du -sh /tmp/rej-report.txt || true
+
+      - name: Upload reject report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stable-merge-probe-${{ github.run_number }}
+          path: |
+            /tmp/rej-summary.txt
+            /tmp/rej-report.txt
+          retention-days: 14
+          if-no-files-found: warn
