@@ -700,6 +700,21 @@ jobs:
           open(p, 'w').write(s)
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 13)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'include/linux/random.h'
+          s = open(p).read()
+          if 'add_hwgenerator_randomness' not in s:
+              k = s.rfind('#endif /* _LINUX_RANDOM_H */')
+              if k > 0:
+                  s = s[:k] + 'void add_hwgenerator_randomness(const char *buffer, size_t count, size_t entropy);\n\n' + s[k:]
+                  open(p, 'w').write(s)
+                  print('random.h: added add_hwgenerator_randomness decl')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
