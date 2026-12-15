@@ -175,6 +175,73 @@ jobs:
               print('keysetup.c: available_modes -> fscrypt_modes')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 2)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import re
+
+          # 1) services.c: restore 'int rc' in __security_genfs_sid
+          p = 'security/selinux/ss/services.c'
+          s = open(p).read()
+          i = s.find('static inline int __security_genfs_sid')
+          j = s.find('\tint cmp = 0;\n', i)
+          if i > 0 and j > 0 and 'int rc' not in s[i:j]:
+              s = s[:j] + '\tint rc, cmp = 0;\n' + s[j+len('\tint cmp = 0;\n'):]
+              open(p, 'w').write(s)
+              print('services.c: restored int rc')
+
+          # 2) fscrypt.h: decl in enabled branch
+          p = 'include/linux/fscrypt.h'
+          s = open(p).read()
+          if 'fscrypt_symlink_getattr' not in s.split('#else  /* !CONFIG_FS_ENCRYPTION */')[0]:
+              anchor = 'static inline void fscrypt_set_ops(struct super_block *sb,'
+              k = s.find(anchor)
+              if k > 0:
+                  s = s[:k] + 'int fscrypt_symlink_getattr(const struct path *path, struct kstat *stat);\n' + s[k:]
+                  open(p, 'w').write(s)
+                  print('fscrypt.h: decl added in enabled branch')
+
+          # 3) fair.c: fix misplaced prototype + add forward decl
+          p = 'kernel/sched/fair.c'
+          s = open(p).read()
+          bad = '\t\tif (flags & UPDATE_TG)\nstatic int sched_balance_newidle(struct rq *this_rq, struct rq_flags *rf);\n\n\t\t\tupdate_tg_load_avg(cfs_rq, 0);'
+          good = '\t\tif (flags & UPDATE_TG)\n\t\t\tupdate_tg_load_avg(cfs_rq, 0);'
+          if bad in s:
+              s = s.replace(bad, good, 1)
+              print('fair.c: fixed stray prototype')
+          bf = 'static int\nbalance_fair(struct rq *rq, struct task_struct *prev, struct rq_flags *rf)'
+          k = s.find(bf)
+          if k > 0 and 'sched_balance_newidle(struct rq *this_rq, struct rq_flags *rf);' not in s[:k]:
+              s = s[:k] + 'static int sched_balance_newidle(struct rq *this_rq, struct rq_flags *rf);\n\n' + s[k:]
+              print('fair.c: added forward decl before balance_fair')
+          open(p, 'w').write(s)
+
+          # 4) ext4/namei.c: restore lblk args
+          p = 'fs/ext4/namei.c'
+          s = open(p).read()
+          pairs = [
+           ('\t\tif (ext4_check_dir_entry(dir, NULL, de, bh, base, buflen,\n\t\t\t\t\t ((char *)de) - base))',
+            '\t\tif (ext4_check_dir_entry(dir, NULL, de, bh, base, buflen,\n\t\t\t\t\t 0, ((char *)de) - base))'),
+           ('\t\tif (ext4_check_dir_entry(inode, NULL, de, bh, bh->b_data,\n\t\t\t\t\t bh->b_size, 0) ||',
+            '\t\tif (ext4_check_dir_entry(inode, NULL, de, bh, bh->b_data,\n\t\t\t\t\t bh->b_size, 0, 0) ||'),
+           ('\t\tif (ext4_check_dir_entry(inode, NULL, de, bh, bh->b_data,\n\t\t\t\t\t bh->b_size, offset) ||',
+            '\t\tif (ext4_check_dir_entry(inode, NULL, de, bh, bh->b_data,\n\t\t\t\t\t bh->b_size, 0, offset) ||'),
+           ('\told.bh = ext4_find_entry(old.dir, &old.dentry->d_name, &old.de,\n\t\t\t\t &old.inlined);',
+            '\told.bh = ext4_find_entry(old.dir, &old.dentry->d_name, &old.de,\n\t\t\t\t &old.inlined, NULL);'),
+          ]
+          n = 0
+          for old, new in pairs:
+              if old in s:
+                  s = s.replace(old, new, 1)
+                  n += 1
+              else:
+                  print('ext4: WARN anchor not found:', old[:50].replace('\n', ' '))
+          open(p, 'w').write(s)
+          print('ext4: applied replacements', n)
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
