@@ -324,6 +324,33 @@ jobs:
                   print('fs.h: WARN fadvise/KABI anchor not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 5)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+
+          # 1) fs.h: remove misplaced may_pollfree from comment, add proper field
+          p = 'include/linux/fs.h'
+          s = open(p).read()
+          bad = ' * the behavior of the remap operation.  The changes must be made by the\n\tbool may_pollfree;\n * implementation;'
+          good = ' * the behavior of the remap operation.  The changes must be made by the\n * implementation;'
+          if bad in s:
+              s = s.replace(bad, good, 1)
+              print('fs.h: removed misplaced may_pollfree from comment')
+          anchor_old = '\tint (*fadvise)(struct file *, loff_t, loff_t, int);\n\n\tANDROID_KABI_RESERVE(1);'
+          anchor_new = '\tint (*fadvise)(struct file *, loff_t, loff_t, int);\n\tbool may_pollfree;\n\n\tANDROID_KABI_RESERVE(1);'
+          if anchor_old in s:
+              s = s.replace(anchor_old, anchor_new, 1)
+              print('fs.h: added may_pollfree to file_operations')
+          open(p, 'w').write(s)
+
+          # 2) binder.c: revert partial stable changes (CAF binder diverges from upstream)
+          subprocess.run(['git', 'checkout', '--', 'drivers/android/binder.c'], check=True)
+          print('binder.c: reverted to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
