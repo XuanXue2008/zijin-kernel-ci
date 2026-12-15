@@ -145,7 +145,8 @@ jobs:
         with:
           name: zijin-failure-logs-${{ github.run_number }}
           path: |
-            dist/*.log
+            kernel/dist/*.log
+            kernel/dist/kernel.config
             dist-build.log
             kernel/out/.config
           retention-days: 14

@@ -81,13 +81,36 @@ log "stage 1/4: ${DEFCONFIG}"
 make "${MAKE_ARGS[@]}" "${DEFCONFIG}"
 
 # --- 2. merge vendor fragment ----------------------------------------------
-log "stage 2/4: merge ${FRAGMENTS}"
-# shellcheck disable=SC2086
+# scripts/gki/fragment_allyesconfig.sh is missing from this OSS drop. Its job is
+# to produce an "allyes" copy of the platform GKI fragment with every =m forced
+# to =y, so the core services (QCOM_SCM, QCOM_SMEM, QCOM_LLCC, HH_*, ...) become
+# built-in. Without it they stay modules while their callers are built-in and
+# vmlinux fails with ~80 undefined symbols. The QGKI fragment is left untouched.
+MERGE_LIST=()
+for _f in ${FRAGMENTS}; do
+  case "$(basename "${_f}")" in
+    *_QGKI.config)
+      MERGE_LIST+=("${_f}")
+      ;;
+    *_GKI.config)
+      _af="${OUT_DIR}/$(basename "${_f}" .config)_allyes.config"
+      sed 's/=m$/=y/' "${_f}" > "${_af}"
+      log "  allyes: $(basename "${_f}") -> $(basename "${_af}") (=m -> =y)"
+      MERGE_LIST+=("${_af}")
+      ;;
+    *)
+      MERGE_LIST+=("${_f}")
+      ;;
+  esac
+done
+
+log "stage 2/4: merge ${MERGE_LIST[*]}"
 scripts/kconfig/merge_config.sh -m -O "${OUT_DIR}" \
-  "${OUT_DIR}/.config" ${FRAGMENTS}
+  "${OUT_DIR}/.config" "${MERGE_LIST[@]}"
 
 log "stage 2b/4: olddefconfig"
 make "${MAKE_ARGS[@]}" olddefconfig
+cp -f "${OUT_DIR}/.config" "${DIST_DIR}/kernel.config" 2>/dev/null || true
 
 # Sanity: prove the fragment actually landed, otherwise we silently build GKI-only.
 grep -q '^CONFIG_QCOM_LLCC_PERFMON' "${OUT_DIR}/.config" \
