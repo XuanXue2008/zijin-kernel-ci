@@ -75,8 +75,9 @@ jobs:
             python3 python-is-python3 zip unzip xz-utils zstd lz4 \
             dwarves zlib1g-dev libyaml-dev perl curl git
           echo "--- versions ---"
-          make --version | head -1
-          python3 --version
+          make --version 2>&1 | awk 'NR==1'
+          python3 --version 2>&1 | awk 'NR==1'
+          echo "versions ok"
 
       - name: Cache toolchain
         id: cache-tc
@@ -97,10 +98,11 @@ jobs:
         run: |
           chmod -R +x toolchain/proton-clang/bin || true
           echo "--- clang (LLVM side) ---"
-          toolchain/proton-clang/bin/clang --version | head -2
+          toolchain/proton-clang/bin/clang --version 2>&1 | awk 'NR<=2'
           echo "--- GNU cross (ELF side, must be /usr/bin, not proton-clang) ---"
-          /usr/bin/aarch64-linux-gnu-gcc --version | head -1
-          /usr/bin/aarch64-linux-gnu-ld --version | head -1
+          /usr/bin/aarch64-linux-gnu-gcc --version 2>&1 | awk 'NR==1'
+          /usr/bin/aarch64-linux-gnu-ld --version 2>&1 | awk 'NR==1'
+          echo "toolchain probe ok"
 
       - name: Clone kernel source
         timeout-minutes: 20
