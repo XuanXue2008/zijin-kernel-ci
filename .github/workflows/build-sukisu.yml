@@ -111,7 +111,7 @@ jobs:
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
           echo "--- Kconfig SUSFS options (count) ---"
           grep -ci "SUSFS" drivers/kernelsu/Kconfig || true
-          printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n' > ksu.config
+          printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n# CONFIG_KSU_SUSFS_SUS_PATH is not set\n# CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set\n' > ksu.config
           cat ksu.config
 
       - name: Apply SUSFS v2.3.0 Linux-5.4 port patches
