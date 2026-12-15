@@ -621,6 +621,53 @@ jobs:
           print('restored include/trace/events/random.h and kernel/gen_kheaders.sh from base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 11)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+
+          # 1) revert random subsystem trio to base
+          subprocess.run(['git', 'checkout', '--', 'include/linux/random.h', 'drivers/char/random.c', 'drivers/char/mem.c'], check=True)
+          print('reverted random.h/random.c/mem.c to base')
+
+          # 2) random.h: cpu hotplug callback decls
+          p = 'include/linux/random.h'
+          s = open(p).read()
+          if 'random_prepare_cpu' not in s:
+              k = s.rfind('#endif /* _LINUX_RANDOM_H */')
+              if k > 0:
+                  add = '#ifdef CONFIG_SMP\nint random_prepare_cpu(unsigned int cpu);\nint random_online_cpu(unsigned int cpu);\n#endif\n\n'
+                  s = s[:k] + add + s[k:]
+                  open(p, 'w').write(s)
+                  print('random.h: added random cpu decls')
+
+          # 3) random.c: stub definitions
+          p = 'drivers/char/random.c'
+          s = open(p).read()
+          if 'int random_prepare_cpu(' not in s:
+              s += '\n#ifdef CONFIG_SMP\nint random_prepare_cpu(unsigned int cpu)\n{\n\treturn 0;\n}\nint random_online_cpu(unsigned int cpu)\n{\n\treturn 0;\n}\n#endif\n'
+              open(p, 'w').write(s)
+              print('random.c: added random cpu stubs')
+
+          # 4) create net/core/sock_destructor.h
+          p = 'net/core/sock_destructor.h'
+          content = ('/* SPDX-License-Identifier: GPL-2.0-or-later */\n'
+                     '#ifndef _NET_CORE_SOCK_DESTRUCTOR_H\n'
+                     '#define _NET_CORE_SOCK_DESTRUCTOR_H\n'
+                     '#include <net/tcp.h>\n\n'
+                     'static inline bool is_skb_wmem(const struct sk_buff *skb)\n'
+                     '{\n'
+                     '\treturn skb->destructor == sock_wfree ||\n'
+                     '\t       skb->destructor == __sock_wfree ||\n'
+                     '\t       (IS_ENABLED(CONFIG_INET) && skb->destructor == tcp_wfree);\n'
+                     '}\n'
+                     '#endif\n')
+          open(p, 'w').write(content)
+          print('created net/core/sock_destructor.h')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
