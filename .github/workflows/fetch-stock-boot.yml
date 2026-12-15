@@ -31,9 +31,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          URL="https://bigota.d.miui.com/V14.0.6.0.TLPCNXM/zijin_images_V14.0.6.0.TLPCNXM_20231012.0000.00_13.0_cn_7ac0bfacfc.tgz"
+          URL="https://cdnorg.d.miui.com/V14.0.6.0.TLPCNXM/zijin_images_V14.0.6.0.TLPCNXM_20231012.0000.00_13.0_cn_7ac0bfacfc.tgz"
           echo "URL=$URL"
-          curl -fL --retry 3 --retry-delay 5 -o rom.tgz "$URL"
+          curl -fL --retry 3 --retry-delay 5 -A "Mozilla/5.0" -o rom.tgz "$URL"
           ls -lh rom.tgz
           echo "--- tar top entries ---"
           tar -tzf rom.tgz | awk 'NR<=40'
