@@ -123,6 +123,58 @@ jobs:
           echo "--- remaining .rej count ---"
           wc -l /tmp/rej-list.txt
 
+      - name: Fix compile errors after stable apply (round 1)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import re
+
+          # 1) arch/arm64/include/asm/cpucaps.h: missing capability IDs
+          p = 'arch/arm64/include/asm/cpucaps.h'
+          s = open(p).read()
+          if 'ARM64_SPECTRE_BHB' not in s:
+              m = re.search(r'^#define ARM64_HAS_AMU_EXTN\s+48\s*$', s, re.M)
+              if m:
+                  s = (s[:m.end()] + '\n#define ARM64_SPECTRE_BHB\t\t\t49\n'
+                       '#define ARM64_WORKAROUND_1742098\t\t50\n'
+                       '#define ARM64_WORKAROUND_SPECULATIVE_SSBS\t51' + s[m.end():])
+                  open(p, 'w').write(s)
+                  print('cpucaps.h: added SPECTRE_BHB/1742098/SPECULATIVE_SSBS 49/50/51')
+              else:
+                  print('cpucaps.h: WARN AMU_EXTN anchor not found')
+
+          # 2) kernel/events/core.c: revert partial exec_update_lock conversion
+          p = 'kernel/events/core.c'
+          s = open(p).read()
+          if 'exec_update_lock' in s:
+              s, n1 = re.subn(r'\n\tif \(task\) \{\n\t\terr = down_read_interruptible\(&task->signal->exec_update_lock\);.*?\n\t\}\n', '\n', s, count=1, flags=re.S)
+              s, n2 = re.subn(r'err_cred:\n\tif \(task\)\n\t\tup_read\(&task->signal->exec_update_lock\);\n', '', s, count=1)
+              open(p, 'w').write(s)
+              print('core.c: removed exec block=%d label=%d, remaining=%d' % (n1, n2, s.count('exec_update_lock')))
+
+          # 3) mm/oom_kill.c: cred decl + queue_oom_reaper alias
+          p = 'mm/oom_kill.c'
+          s = open(p).read()
+          if not re.search(r'static void mark_oom_victim\(struct task_struct \*tsk\)\n\{\n\tconst struct cred \*cred;\n', s):
+              s, n = re.subn(r'(static void mark_oom_victim\(struct task_struct \*tsk\)\n\{\n)', r'\1\tconst struct cred *cred;\n', s, count=1)
+              print('oom_kill.c: cred decl added=%d' % n)
+          if 'queue_oom_reaper' in s and not re.search(r'static void queue_oom_reaper\(struct task_struct \*tsk\)\s*\n\{', s):
+              anchor = 'static int __init oom_init(void)'
+              if anchor in s:
+                  s = s.replace(anchor, 'static void queue_oom_reaper(struct task_struct *tsk)\n{\n\twake_oom_reaper(tsk);\n}\n\n' + anchor, 1)
+                  print('oom_kill.c: added queue_oom_reaper alias')
+          open(p, 'w').write(s)
+
+          # 4) fs/crypto/keysetup.c: array still named fscrypt_modes
+          p = 'fs/crypto/keysetup.c'
+          s = open(p).read()
+          if 'available_modes' in s:
+              s = s.replace('available_modes', 'fscrypt_modes')
+              open(p, 'w').write(s)
+              print('keysetup.c: available_modes -> fscrypt_modes')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
