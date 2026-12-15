@@ -120,6 +120,67 @@ jobs:
           printf 'CONFIG_KSU=y\n' > ksu.config
           cat ksu.config
 
+      - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import os
+          p = 'fs/namespace.c'
+          s = open(p).read()
+          if 'int path_umount(' not in s:
+              anchor = 'static bool is_mnt_ns_file('
+              assert anchor in s, 'is_mnt_ns_file anchor missing'
+              add = (
+                  'static int can_umount(const struct path *path, int flags)\n'
+                  '{\n'
+                  '\tstruct mount *mnt = real_mount(path->mnt);\n'
+                  '\n'
+                  '\tif (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))\n'
+                  '\t\treturn -EINVAL;\n'
+                  '\tif (!may_mount())\n'
+                  '\t\treturn -EPERM;\n'
+                  '\tif (path->dentry != path->mnt->mnt_root)\n'
+                  '\t\treturn -EINVAL;\n'
+                  '\tif (!check_mnt(mnt))\n'
+                  '\t\treturn -EINVAL;\n'
+                  '\tif (mnt->mnt.mnt_flags & MNT_LOCKED)\n'
+                  '\t\treturn -EINVAL;\n'
+                  '\tif (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))\n'
+                  '\t\treturn -EPERM;\n'
+                  '\treturn 0;\n'
+                  '}\n'
+                  '\n'
+                  'int path_umount(struct path *path, int flags)\n'
+                  '{\n'
+                  '\tstruct mount *mnt = real_mount(path->mnt);\n'
+                  '\tint ret;\n'
+                  '\n'
+                  '\tret = can_umount(path, flags);\n'
+                  '\tif (!ret)\n'
+                  '\t\tret = do_umount(mnt, flags);\n'
+                  '\tdput(path->dentry);\n'
+                  '\tmntput_no_expire(mnt);\n'
+                  '\treturn ret;\n'
+                  '}\n'
+                  '\n'
+              )
+              s = s.replace(anchor, add + anchor, 1)
+              open(p, 'w').write(s)
+              print('inserted can_umount + path_umount into fs/namespace.c')
+          else:
+              print('path_umount already present')
+          h = 'fs/internal.h'
+          t = open(h).read()
+          if 'int path_umount(' not in t:
+              t = t.replace('extern void __init mnt_init(void);',
+                            'extern void __init mnt_init(void);\nint path_umount(struct path *path, int flags);', 1)
+              open(h, 'w').write(t)
+              print('declared path_umount in fs/internal.h')
+          else:
+              print('internal.h already declares it')
+          PYEOF
+
       - name: Build
         timeout-minutes: 290
         shell: bash
