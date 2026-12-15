@@ -162,6 +162,41 @@ jobs:
           PYEOF
           fi
 
+      - name: Fix SUSFS patch rejects (CAF 5.4 context drift)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'fs/proc/task_mmu.c'
+          s = open(p).read()
+          if 'susfs_def.h' not in s:
+              needle = '#include <linux/pkeys.h>\n'
+              assert needle in s, 'pkeys.h include missing'
+              add = '#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n#include <linux/susfs_def.h>\n#endif\n'
+              s = s.replace(needle, needle + add, 1)
+              open(p, 'w').write(s)
+              print('task_mmu.c: inserted susfs_def.h include after pkeys.h')
+          else:
+              print('task_mmu.c: already has susfs_def.h')
+
+          p = 'include/linux/mount.h'
+          s = open(p).read()
+          if 'susfs_mnt_id_backup' not in s:
+              old = '\tANDROID_KABI_RESERVE(4);\n\tvoid *data;\n'
+              new = ('#ifdef CONFIG_KSU_SUSFS\n'
+                     '\tANDROID_KABI_USE(4, u64 susfs_mnt_id_backup);\n'
+                     '#else\n'
+                     '\tANDROID_KABI_RESERVE(4);\n'
+                     '#endif\n'
+                     '\tvoid *data;\n')
+              assert old in s, 'mount.h vfsmount pattern not found'
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('mount.h: replaced KABI_RESERVE(4) with susfs_mnt_id_backup')
+          else:
+              print('mount.h: already has susfs_mnt_id_backup')
+          PYEOF
+
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
         run: |
