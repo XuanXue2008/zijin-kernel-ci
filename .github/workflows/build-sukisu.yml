@@ -69,7 +69,7 @@ jobs:
             bc bison flex build-essential libssl-dev libelf-dev \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             libncurses-dev device-tree-compiler cpio rsync kmod \
-            python3 python-is-python3 zip unzip xz-utils zstd lz4 \
+            python3 python-is-python3 zip unzip xz-utils zstd lz4 patch \
             dwarves zlib1g-dev libyaml-dev perl curl git
           echo "versions ok"
 
@@ -120,6 +120,47 @@ jobs:
           grep -ci "SUSFS" drivers/kernelsu/Kconfig || true
           printf 'CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n' > ksu.config
           cat ksu.config
+
+      - name: Apply SUSFS kernel-5.4 patches + static_call compat
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -o pipefail
+          cd kernel
+          G="https://gitlab.com/simonpunk/susfs4ksu/-/raw/kernel-5.4/kernel_patches"
+          mkdir -p /tmp/susfs
+          curl -fsSL "$G/50_add_susfs_in_kernel-5.4.patch" -o /tmp/susfs/50.patch
+          curl -fsSL "$G/fs/susfs.c" -o /tmp/susfs/susfs.c
+          curl -fsSL "$G/fs/sus_su.c" -o /tmp/susfs/sus_su.c
+          curl -fsSL "$G/include/linux/susfs.h" -o /tmp/susfs/susfs.h
+          curl -fsSL "$G/include/linux/susfs_def.h" -o /tmp/susfs/susfs_def.h
+          curl -fsSL "$G/include/linux/sus_su.h" -o /tmp/susfs/sus_su.h
+          cp /tmp/susfs/susfs.c fs/susfs.c
+          cp /tmp/susfs/sus_su.c fs/sus_su.c
+          cp /tmp/susfs/susfs.h include/linux/susfs.h
+          cp /tmp/susfs/susfs_def.h include/linux/susfs_def.h
+          cp /tmp/susfs/sus_su.h include/linux/sus_su.h
+          echo "--- applying 50_add_susfs_in_kernel-5.4.patch ---"
+          set +e
+          patch -p1 --no-backup-if-mismatch < /tmp/susfs/50.patch
+          rc=$?
+          set -e
+          echo "patch rc=$rc"
+          find . -maxdepth 6 -name '*.rej' | awk 'NR<=30' || true
+          if [ "$rc" != "0" ]; then echo "::warning::susfs patch had rejects (see .rej list above)"; fi
+          echo "--- guard linux/static_call.h (5.10+) in SukiSU kernel_includes.h ---"
+          F=drivers/kernelsu/kernel_includes.h
+          if [ -f "$F" ] && grep -q '^#include <linux/static_call.h>' "$F"; then
+            python3 - "$F" <<'PYEOF'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          s = s.replace('#include <linux/static_call.h>',
+                        '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n#include <linux/static_call.h>\n#endif', 1)
+          open(p, 'w').write(s)
+          print('guarded static_call.h')
+          PYEOF
+          fi
 
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
