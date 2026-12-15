@@ -256,6 +256,22 @@ jobs:
           open(p, 'w').write(s)
           PYEOF
 
+      - name: Fix SUSFS 2.3.0 rejects - round 6 fs/stat.c drop mnt_id (no field in 5.4 kstat)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'fs/stat.c'
+          s = open(p).read()
+          if 'stat->mnt_id = real_mount(path->mnt)->mnt_id;' in s:
+              lines = s.splitlines()
+              out = [l for l in lines if 'stat->mnt_id = real_mount(path->mnt)->mnt_id;' not in l]
+              open(p, 'w').write('\n'.join(out) + '\n')
+              print('stat.c: removed', len(lines) - len(out), 'mnt_id assignment(s)')
+          else:
+              print('stat.c: no mnt_id assignment present')
+          PYEOF
+
       - name: Backport path_umount for < 5.9 (KernelSU kernel_umount)
         shell: bash
         run: |
