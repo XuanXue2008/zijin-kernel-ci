@@ -1126,6 +1126,30 @@ jobs:
           print('reverted xhci* group (20 files) + f_fs.c to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 35)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'drivers/usb/host/xhci.c'
+          s = open(p).read()
+          old = ('static int xhci_address_device(struct usb_hcd *hcd, struct usb_device *udev)\n'
+                 '{\n'
+                 '\treturn xhci_setup_device(hcd, udev, SETUP_CONTEXT_ADDRESS);\n'
+                 '}\n')
+          new = ('static int xhci_address_device(struct usb_hcd *hcd, struct usb_device *udev,\n'
+                 '\t\t\t       unsigned int timeout_ms)\n'
+                 '{\n'
+                 '\treturn xhci_setup_device(hcd, udev, SETUP_CONTEXT_ADDRESS);\n'
+                 '}\n')
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('xhci.c: xhci_address_device -> 3-arg signature (ignore timeout_ms)')
+          else:
+              print('xhci.c: WARN xhci_address_device anchor not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
