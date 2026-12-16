@@ -1167,6 +1167,35 @@ jobs:
               print('random.c: WARN randomize_page block not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 37)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          # round 37: mark random_init __init (section mismatch with rand_initialize)
+          p = 'include/linux/random.h'
+          s = open(p).read()
+          old = 'int random_init(const char *command_line);'
+          new = 'int __init random_init(const char *command_line);'
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('random.h: random_init -> __init')
+          else:
+              print('random.h: warning random_init decl not found (may already be __init)')
+
+          p = 'drivers/char/random.c'
+          s = open(p).read()
+          old = '\nint random_init(const char *command_line)\n{'
+          new = '\nint __init random_init(const char *command_line)\n{'
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('random.c: random_init -> __init')
+          else:
+              print('random.c: warning random_init def not found (may already be __init)')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
