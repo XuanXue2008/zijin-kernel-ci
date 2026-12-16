@@ -1116,6 +1116,16 @@ jobs:
           print('reverted drivers/usb/host/xhci.h to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 34)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'drivers/usb/gadget/function/f_fs.c', 'drivers/usb/host/xhci-dbgcap.c', 'drivers/usb/host/xhci-debugfs.c', 'drivers/usb/host/xhci-ext-caps.h', 'drivers/usb/host/xhci-hub.c', 'drivers/usb/host/xhci-mem.c', 'drivers/usb/host/xhci-mtk-sch.c', 'drivers/usb/host/xhci-mtk.c', 'drivers/usb/host/xhci-mtk.h', 'drivers/usb/host/xhci-mvebu.c', 'drivers/usb/host/xhci-mvebu.h', 'drivers/usb/host/xhci-pci.c', 'drivers/usb/host/xhci-plat.c', 'drivers/usb/host/xhci-plat.h', 'drivers/usb/host/xhci-rcar.c', 'drivers/usb/host/xhci-ring.c', 'drivers/usb/host/xhci-tegra.c', 'drivers/usb/host/xhci-trace.h', 'drivers/usb/host/xhci.c', 'drivers/usb/host/xhci.h'], check=True)
+          print('reverted xhci* group (20 files) + f_fs.c to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
