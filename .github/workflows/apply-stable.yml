@@ -896,6 +896,16 @@ jobs:
               print('iommu.c: WARN gfp call not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 19)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'net/qrtr/qrtr.c', 'drivers/mailbox/mailbox.c'], check=True)
+          print('reverted net/qrtr/qrtr.c drivers/mailbox/mailbox.c to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
