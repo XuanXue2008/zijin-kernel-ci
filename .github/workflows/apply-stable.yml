@@ -1251,6 +1251,35 @@ jobs:
               print('wireless/util.c: cfg80211_valid_key_idx already present')
           PYEOF
 
+      - name: Fix link errors after stable apply (round 38b)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'drivers/iommu/iommu.c'
+          s = open(p).read()
+          if 'iommu_map_sg_atomic' not in s and '__iommu_map_sg(' in s:
+              add = ('\nsize_t iommu_map_sg(struct iommu_domain *domain, unsigned long iova,\n'
+                     '\t\t    struct scatterlist *sg, unsigned int nents, int prot)\n'
+                     '{\n'
+                     '\tmight_sleep();\n'
+                     '\treturn __iommu_map_sg(domain, iova, sg, nents, prot, GFP_KERNEL);\n'
+                     '}\n'
+                     'EXPORT_SYMBOL_GPL(iommu_map_sg);\n'
+                     '\n'
+                     'size_t iommu_map_sg_atomic(struct iommu_domain *domain, unsigned long iova,\n'
+                     '\t\t    struct scatterlist *sg, unsigned int nents, int prot)\n'
+                     '{\n'
+                     '\treturn __iommu_map_sg(domain, iova, sg, nents, prot, GFP_ATOMIC);\n'
+                     '}\n'
+                     'EXPORT_SYMBOL_GPL(iommu_map_sg_atomic);\n')
+              s = s + add
+              open(p, 'w').write(s)
+              print('iommu.c: added iommu_map_sg / iommu_map_sg_atomic wrappers')
+          else:
+              print('iommu.c: wrappers already present or __iommu_map_sg missing')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
