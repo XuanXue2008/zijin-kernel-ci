@@ -1018,6 +1018,16 @@ jobs:
                   print('mmc/core/core.h: WARN anchor still not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 26)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'drivers/rpmsg/qcom_glink_native.c', 'drivers/scsi/ufs/ufshcd.c'], check=True)
+          print('reverted drivers/rpmsg/qcom_glink_native.c drivers/scsi/ufs/ufshcd.c to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
