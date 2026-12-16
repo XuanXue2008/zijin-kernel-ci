@@ -1279,6 +1279,47 @@ jobs:
               print('iommu.c: wrappers already present or __iommu_map_sg missing')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 40)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          # round 40: fix restored mmc pm block #endif + re-add pm_notify field in mmc host.h
+          p = 'drivers/mmc/core/core.c'
+          s = open(p).read()
+          old = ('\tunregister_pm_notifier(&host->pm_notify);\n'
+                 '}\n'
+                 '\n'
+                 'static int __init mmc_init(void)')
+          new = ('\tunregister_pm_notifier(&host->pm_notify);\n'
+                 '}\n'
+                 '#endif\n'
+                 '\n'
+                 'static int __init mmc_init(void)')
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('mmc/core/core.c: added missing #endif to restored pm notifier block')
+          else:
+              print('mmc/core/core.c: WARN unregister/mmc_init anchor not found (maybe #endif already there)')
+
+          p = 'include/linux/mmc/host.h'
+          s = open(p).read()
+          if 'pm_notify' not in s:
+              anc = '\tu32\t\t\tocr_avail_mmc;\t/* MMC-specific OCR */\n'
+              add = ('#ifdef CONFIG_PM_SLEEP\n'
+                     '\tstruct notifier_block\tpm_notify;\n'
+                     '#endif\n')
+              if anc in s:
+                  s = s.replace(anc, anc + add, 1)
+                  open(p, 'w').write(s)
+                  print('mmc/host.h: restored pm_notify field')
+              else:
+                  print('mmc/host.h: WARN ocr_avail_mmc anchor not found')
+          else:
+              print('mmc/host.h: pm_notify already present')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
