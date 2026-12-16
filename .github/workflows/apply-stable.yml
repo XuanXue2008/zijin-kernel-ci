@@ -1038,6 +1038,16 @@ jobs:
           print('reverted ufshcd.h llcc-qcom.h llcc-sdm845.c to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 28)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'drivers/staging/android/ion/ion.c', 'drivers/soc/qcom/smcinvoke.c'], check=True)
+          print('reverted drivers/staging/android/ion/ion.c drivers/soc/qcom/smcinvoke.c to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
