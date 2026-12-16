@@ -1096,6 +1096,16 @@ jobs:
           print('reverted drivers/usb/dwc3/debugfs.c to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 32)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'drivers/usb/dwc3/debug.h'], check=True)
+          print('reverted drivers/usb/dwc3/debug.h to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
