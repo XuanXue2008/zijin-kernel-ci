@@ -916,6 +916,16 @@ jobs:
           print('reverted drivers/md/dm-verity-target.c net/unix/af_unix.c to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 21)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'drivers/mmc/core/host.c', 'drivers/mmc/host/sdhci-msm.c', 'include/net/af_unix.h'], check=True)
+          print('reverted drivers/mmc/core/host.c drivers/mmc/host/sdhci-msm.c include/net/af_unix.h to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
