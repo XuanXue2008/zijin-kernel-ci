@@ -1196,6 +1196,61 @@ jobs:
               print('random.c: warning random_init def not found (may already be __init)')
           PYEOF
 
+      - name: Fix link errors after stable apply (round 38)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import base64
+
+          # 1) kernel/time/hrtimer.c: provide hrtimers_cpu_dying (rename legacy hrtimers_dead_cpu)
+          p = 'kernel/time/hrtimer.c'
+          s = open(p).read()
+          if 'int hrtimers_cpu_dying(' not in s:
+              old = 'int hrtimers_dead_cpu(unsigned int scpu)'
+              new = 'int hrtimers_cpu_dying(unsigned int scpu)'
+              if old in s:
+                  s = s.replace(old, new, 1)
+                  open(p, 'w').write(s)
+                  print('hrtimer.c: hrtimers_dead_cpu -> hrtimers_cpu_dying')
+              else:
+                  print('hrtimer.c: WARN hrtimers_dead_cpu not found')
+          else:
+              print('hrtimer.c: hrtimers_cpu_dying already present')
+
+          # 2) drivers/mmc/core/core.c: restore removed CONFIG_PM_SLEEP notifier block
+          p = 'drivers/mmc/core/core.c'
+          s = open(p).read()
+          blk = base64.b64decode('I2lmZGVmIENPTkZJR19QTV9TTEVFUAovKiBEbyB0aGUgY2FyZCByZW1vdmFsIG9uIHN1c3BlbmQgaWYgY2FyZCBpcyBhc3N1bWVkIHJlbW92ZWFibGUKICogRG8gdGhhdCBpbiBwbSBub3RpZmllciB3aGlsZSB1c2Vyc3BhY2UgaXNuJ3QgeWV0IGZyb3plbiwgc28gd2Ugd2lsbCBiZSBhYmxlCiAgIHRvIHN5bmMgdGhlIGNhcmQuCiovCnN0YXRpYyBpbnQgbW1jX3BtX25vdGlmeShzdHJ1Y3Qgbm90aWZpZXJfYmxvY2sgKm5vdGlmeV9ibG9jaywKCQkJdW5zaWduZWQgbG9uZyBtb2RlLCB2b2lkICp1bnVzZWQpCnsKCXN0cnVjdCBtbWNfaG9zdCAqaG9zdCA9IGNvbnRhaW5lcl9vZigKCQlub3RpZnlfYmxvY2ssIHN0cnVjdCBtbWNfaG9zdCwgcG1fbm90aWZ5KTsKCXVuc2lnbmVkIGxvbmcgZmxhZ3M7CglpbnQgZXJyID0gMDsKCglzd2l0Y2ggKG1vZGUpIHsKCWNhc2UgUE1fSElCRVJOQVRJT05fUFJFUEFSRToKCWNhc2UgUE1fU1VTUEVORF9QUkVQQVJFOgoJY2FzZSBQTV9SRVNUT1JFX1BSRVBBUkU6CgkJc3Bpbl9sb2NrX2lycXNhdmUoJmhvc3QtPmxvY2ssIGZsYWdzKTsKCQlob3N0LT5yZXNjYW5fZGlzYWJsZSA9IDE7CgkJc3Bpbl91bmxvY2tfaXJxcmVzdG9yZSgmaG9zdC0+bG9jaywgZmxhZ3MpOwoJCWNhbmNlbF9kZWxheWVkX3dvcmtfc3luYygmaG9zdC0+ZGV0ZWN0KTsKCgkJaWYgKCFob3N0LT5idXNfb3BzKQoJCQlicmVhazsKCgkJLyogVmFsaWRhdGUgcHJlcmVxdWlzaXRlcyBmb3Igc3VzcGVuZCAqLwoJCWlmIChob3N0LT5idXNfb3BzLT5wcmVfc3VzcGVuZCkKCQkJZXJyID0gaG9zdC0+YnVzX29wcy0+cHJlX3N1c3BlbmQoaG9zdCk7CgkJaWYgKCFlcnIpCgkJCWJyZWFrOwoKCQlpZiAoIW1tY19jYXJkX2lzX3JlbW92YWJsZShob3N0KSkgewoJCQlkZXZfd2FybihtbWNfZGV2KGhvc3QpLAoJCQkJICJwcmVfc3VzcGVuZCBmYWlsZWQgZm9yIG5vbi1yZW1vdmFibGUgaG9zdDogIgoJCQkJICIlZFxuIiwgZXJyKTsKCQkJLyogQXZvaWQgcmVtb3Zpbmcgbm9uLXJlbW92YWJsZSBob3N0cyAqLwoJCQlicmVhazsKCQl9CgoJCS8qIENhbGxpbmcgYnVzX29wcy0+cmVtb3ZlKCkgd2l0aCBhIGNsYWltZWQgaG9zdCBjYW4gZGVhZGxvY2sgKi8KCQlob3N0LT5idXNfb3BzLT5yZW1vdmUoaG9zdCk7CgkJbW1jX2NsYWltX2hvc3QoaG9zdCk7CgkJbW1jX2RldGFjaF9idXMoaG9zdCk7CgkJbW1jX3Bvd2VyX29mZihob3N0KTsKCQltbWNfcmVsZWFzZV9ob3N0KGhvc3QpOwoJCWhvc3QtPnBtX2ZsYWdzID0gMDsKCQlicmVhazsKCgljYXNlIFBNX1BPU1RfU1VTUEVORDoKCWNhc2UgUE1fUE9TVF9ISUJFUk5BVElPTjoKCWNhc2UgUE1fUE9TVF9SRVNUT1JFOgoKCQlzcGluX2xvY2tfaXJxc2F2ZSgmaG9zdC0+bG9jaywgZmxhZ3MpOwoJCWhvc3QtPnJlc2Nhbl9kaXNhYmxlID0gMDsKCQlzcGluX3VubG9ja19pcnFyZXN0b3JlKCZob3N0LT5sb2NrLCBmbGFncyk7CgkJX21tY19kZXRlY3RfY2hhbmdlKGhvc3QsIDAsIGZhbHNlKTsKCgl9CgoJcmV0dXJuIDA7Cn0KCnZvaWQgbW1jX3JlZ2lzdGVyX3BtX25vdGlmaWVyKHN0cnVjdCBtbWNfaG9zdCAqaG9zdCkKewoJaG9zdC0+cG1fbm90aWZ5Lm5vdGlmaWVyX2NhbGwgPSBtbWNfcG1fbm90aWZ5OwoJcmVnaXN0ZXJfcG1fbm90aWZpZXIoJmhvc3QtPnBtX25vdGlmeSk7Cn0KCnZvaWQgbW1jX3VucmVnaXN0ZXJfcG1fbm90aWZpZXIoc3RydWN0IG1tY19ob3N0ICpob3N0KQp7Cgl1bnJlZ2lzdGVyX3BtX25vdGlmaWVyKCZob3N0LT5wbV9ub3RpZnkpOwp9Cg==').decode()
+          if 'mmc_register_pm_notifier' not in s:
+              anc = 'static int __init mmc_init(void)'
+              k = s.find(anc)
+              if k > 0:
+                  s = s[:k] + blk + '\n' + s[k:]
+                  open(p, 'w').write(s)
+                  print('mmc/core/core.c: restored mmc_pm_notify/register/unregister block')
+              else:
+                  print('mmc/core/core.c: WARN mmc_init anchor not found')
+          else:
+              print('mmc/core/core.c: mmc_register_pm_notifier already present')
+
+          # 3) net/wireless/util.c: restore cfg80211_valid_key_idx + igtk helper
+          p = 'net/wireless/util.c'
+          s = open(p).read()
+          blk = base64.b64decode('c3RhdGljIGJvb2wKY2ZnODAyMTFfaWd0a19jaXBoZXJfc3VwcG9ydGVkKHN0cnVjdCBjZmc4MDIxMV9yZWdpc3RlcmVkX2RldmljZSAqcmRldikKewoJc3RydWN0IHdpcGh5ICp3aXBoeSA9ICZyZGV2LT53aXBoeTsKCWludCBpOwoKCWZvciAoaSA9IDA7IGkgPCB3aXBoeS0+bl9jaXBoZXJfc3VpdGVzOyBpKyspIHsKCQlzd2l0Y2ggKHdpcGh5LT5jaXBoZXJfc3VpdGVzW2ldKSB7CgkJY2FzZSBXTEFOX0NJUEhFUl9TVUlURV9BRVNfQ01BQzoKCQljYXNlIFdMQU5fQ0lQSEVSX1NVSVRFX0JJUF9DTUFDXzI1NjoKCQljYXNlIFdMQU5fQ0lQSEVSX1NVSVRFX0JJUF9HTUFDXzEyODoKCQljYXNlIFdMQU5fQ0lQSEVSX1NVSVRFX0JJUF9HTUFDXzI1NjoKCQkJcmV0dXJuIHRydWU7CgkJfQoJfQoKCXJldHVybiBmYWxzZTsKfQoKYm9vbCBjZmc4MDIxMV92YWxpZF9rZXlfaWR4KHN0cnVjdCBjZmc4MDIxMV9yZWdpc3RlcmVkX2RldmljZSAqcmRldiwKCQkJICAgIGludCBrZXlfaWR4LCBib29sIHBhaXJ3aXNlKQp7CglpbnQgbWF4X2tleV9pZHg7CgoJaWYgKHBhaXJ3aXNlKQoJCW1heF9rZXlfaWR4ID0gMzsKCWVsc2UgaWYgKGNmZzgwMjExX2lndGtfY2lwaGVyX3N1cHBvcnRlZChyZGV2KSkKCQltYXhfa2V5X2lkeCA9IDU7CgllbHNlCgkJbWF4X2tleV9pZHggPSAzOwoKCWlmIChrZXlfaWR4IDwgMCB8fCBrZXlfaWR4ID4gbWF4X2tleV9pZHgpCgkJcmV0dXJuIGZhbHNlOwoKCXJldHVybiB0cnVlOwp9Cgo=').decode()
+          if 'cfg80211_valid_key_idx' not in s:
+              anc = 'int cfg80211_validate_key_settings('
+              k = s.find(anc)
+              if k > 0:
+                  s = s[:k] + blk + s[k:]
+                  open(p, 'w').write(s)
+                  print('wireless/util.c: restored cfg80211_valid_key_idx + igtk helper')
+              else:
+                  print('wireless/util.c: WARN validate_key_settings anchor not found')
+          else:
+              print('wireless/util.c: cfg80211_valid_key_idx already present')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
