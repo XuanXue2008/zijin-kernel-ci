@@ -1048,6 +1048,34 @@ jobs:
           print('reverted drivers/staging/android/ion/ion.c drivers/soc/qcom/smcinvoke.c to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 29)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'drivers/usb/dwc3/core.h', 'drivers/usb/dwc3/core.c'], check=True)
+          print('reverted drivers/usb/dwc3/core.h drivers/usb/dwc3/core.c to base')
+
+          p = 'drivers/soc/qcom/smcinvoke.c'
+          s = open(p).read()
+          old = ('/*\n'
+                 ' * size_add saturates at SIZE_MAX. If integer overflow is detected,\n'
+                 ' * this function would return SIZE_MAX otherwise normal a+b is returned.\n'
+                 ' */\n'
+                 'static inline size_t size_add(size_t a, size_t b)\n'
+                 '{\n'
+                 '\treturn (b > (SIZE_MAX - a)) ? SIZE_MAX : a + b;\n'
+                 '}\n'
+                 '\n')
+          if old in s:
+              s = s.replace(old, '', 1)
+              open(p, 'w').write(s)
+              print('smcinvoke.c: removed local size_add (now from overflow.h)')
+          else:
+              print('smcinvoke.c: WARN local size_add block not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
