@@ -1028,6 +1028,16 @@ jobs:
           print('reverted drivers/rpmsg/qcom_glink_native.c drivers/scsi/ufs/ufshcd.c to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 27)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'drivers/scsi/ufs/ufshcd.h', 'include/linux/soc/qcom/llcc-qcom.h', 'drivers/soc/qcom/llcc-sdm845.c'], check=True)
+          print('reverted ufshcd.h llcc-qcom.h llcc-sdm845.c to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
