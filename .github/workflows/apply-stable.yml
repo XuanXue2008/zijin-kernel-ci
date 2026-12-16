@@ -936,6 +936,34 @@ jobs:
           print('reverted drivers/mmc/core/core.h net/unix/garbage.c to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 23)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'net/unix/scm.c'], check=True)
+          print('reverted net/unix/scm.c to base')
+
+          p = 'drivers/mmc/core/core.h'
+          s = open(p).read()
+          if 'mmc_cache_enabled' not in s:
+              k = s.rfind('#endif')
+              if k > 0:
+                  add = ('static inline bool mmc_cache_enabled(struct mmc_host *host)\n'
+                         '{\n'
+                         '\tif (host->bus_ops->cache_enabled)\n'
+                         '\t\treturn host->bus_ops->cache_enabled(host);\n'
+                         '\n'
+                         '\treturn false;\n'
+                         '}\n\n')
+                  s = s[:k] + add + s[k:]
+                  open(p, 'w').write(s)
+                  print('mmc/core/core.h: added mmc_cache_enabled helper')
+              else:
+                  print('mmc/core/core.h: WARN endif not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
