@@ -1150,6 +1150,23 @@ jobs:
               print('xhci.c: WARN xhci_address_device anchor not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 36)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import base64
+          blk = base64.b64decode('LyoqCiAqIHJhbmRvbWl6ZV9wYWdlIC0gR2VuZXJhdGUgYSByYW5kb20sIHBhZ2UgYWxpZ25lZCBhZGRyZXNzCiAqIEBzdGFydDoJVGhlIHNtYWxsZXN0IGFjY2VwdGFibGUgYWRkcmVzcyB0aGUgY2FsbGVyIHdpbGwgdGFrZS4KICogQHJhbmdlOglUaGUgc2l6ZSBvZiB0aGUgYXJlYSwgc3RhcnRpbmcgYXQgQHN0YXJ0LCB3aXRoaW4gd2hpY2ggdGhlCiAqCQlyYW5kb20gYWRkcmVzcyBtdXN0IGZhbGwuCiAqCiAqIElmIEBzdGFydCArIEByYW5nZSB3b3VsZCBvdmVyZmxvdywgQHJhbmdlIGlzIGNhcHBlZC4KICoKICogTk9URTogSGlzdG9yaWNhbCB1c2Ugb2YgcmFuZG9taXplX3JhbmdlLCB3aGljaCB0aGlzIHJlcGxhY2VzLCBwcmVzdW1lZCB0aGF0CiAqIEBzdGFydCB3YXMgYWxyZWFkeSBwYWdlIGFsaWduZWQuICBXZSBub3cgYWxpZ24gaXQgcmVnYXJkbGVzcy4KICoKICogUmV0dXJuOiBBIHBhZ2UgYWxpZ25lZCBhZGRyZXNzIHdpdGhpbiBbc3RhcnQsIHN0YXJ0ICsgcmFuZ2UpLiAgT24gZXJyb3IsCiAqIEBzdGFydCBpcyByZXR1cm5lZC4KICovCnVuc2lnbmVkIGxvbmcKcmFuZG9taXplX3BhZ2UodW5zaWduZWQgbG9uZyBzdGFydCwgdW5zaWduZWQgbG9uZyByYW5nZSkKewoJaWYgKCFQQUdFX0FMSUdORUQoc3RhcnQpKSB7CgkJcmFuZ2UgLT0gUEFHRV9BTElHTihzdGFydCkgLSBzdGFydDsKCQlzdGFydCA9IFBBR0VfQUxJR04oc3RhcnQpOwoJfQoKCWlmIChzdGFydCA+IFVMT05HX01BWCAtIHJhbmdlKQoJCXJhbmdlID0gVUxPTkdfTUFYIC0gc3RhcnQ7CgoJcmFuZ2UgPj49IFBBR0VfU0hJRlQ7CgoJaWYgKHJhbmdlID09IDApCgkJcmV0dXJuIHN0YXJ0OwoKCXJldHVybiBzdGFydCArIChnZXRfcmFuZG9tX2xvbmcoKSAlIHJhbmdlIDw8IFBBR0VfU0hJRlQpOwp9Cgo=').decode()
+          p = 'drivers/char/random.c'
+          s = open(p).read()
+          if blk in s:
+              s = s.replace(blk, '', 1)
+              open(p, 'w').write(s)
+              print('random.c: removed duplicate randomize_page (mm/util.c provides it)')
+          else:
+              print('random.c: WARN randomize_page block not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
