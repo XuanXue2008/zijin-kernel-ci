@@ -906,6 +906,16 @@ jobs:
           print('reverted net/qrtr/qrtr.c drivers/mailbox/mailbox.c to base')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 20)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+          subprocess.run(['git', 'checkout', '--', 'drivers/md/dm-verity-target.c', 'net/unix/af_unix.c'], check=True)
+          print('reverted drivers/md/dm-verity-target.c net/unix/af_unix.c to base')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
