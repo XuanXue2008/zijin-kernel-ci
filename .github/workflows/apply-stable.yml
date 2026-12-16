@@ -853,6 +853,49 @@ jobs:
                   print('filter.c: WARN anchor not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 18)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import subprocess
+
+          # 1) revert files incompatible with partially-applied changes
+          subprocess.run(['git', 'checkout', '--', 'lib/vsprintf.c', 'net/netfilter/nf_conntrack_proto_sctp.c'], check=True)
+          print('reverted lib/vsprintf.c net/netfilter/nf_conntrack_proto_sctp.c to base')
+
+          # 2) drivers/interconnect/internal.h: add icc_req.enabled
+          p = 'drivers/interconnect/internal.h'
+          s = open(p).read()
+          old = ('struct icc_req {\n'
+                 '\tstruct hlist_node req_node;\n'
+                 '\tstruct icc_node *node;\n'
+                 '\tstruct device *dev;\n'
+                 '\tu32 tag;')
+          new = ('struct icc_req {\n'
+                 '\tstruct hlist_node req_node;\n'
+                 '\tstruct icc_node *node;\n'
+                 '\tstruct device *dev;\n'
+                 '\tbool enabled;\n'
+                 '\tu32 tag;')
+          if old in s:
+              s = s.replace(old, new, 1)
+              open(p, 'w').write(s)
+              print('interconnect/internal.h: added icc_req.enabled')
+          else:
+              print('interconnect/internal.h: WARN anchor not found')
+
+          # 3) drivers/iommu/iommu.c: default_iommu_map_sg uses gfp undefined -> GFP_KERNEL
+          p = 'drivers/iommu/iommu.c'
+          s = open(p).read()
+          if 'len, prot, gfp);' in s:
+              s = s.replace('len, prot, gfp);', 'len, prot, GFP_KERNEL);', 1)
+              open(p, 'w').write(s)
+              print('iommu.c: changed gfp -> GFP_KERNEL in default_iommu_map_sg')
+          else:
+              print('iommu.c: WARN gfp call not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
