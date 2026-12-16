@@ -995,6 +995,29 @@ jobs:
               print('unix/scm.c: WARN io_uring else block not found')
           PYEOF
 
+      - name: Fix compile errors after stable apply (round 25)
+        shell: bash
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          p = 'drivers/mmc/core/core.h'
+          s = open(p).read()
+          if 'bool (*cache_enabled)' not in s:
+              old = ('\tint (*change_bus_speed)(struct mmc_host *host, unsigned long *freq);\n'
+                     '#endif\n'
+                     '};\n')
+              new = ('\tint (*change_bus_speed)(struct mmc_host *host, unsigned long *freq);\n'
+                     '#endif\n'
+                     '\tbool (*cache_enabled)(struct mmc_host *host);\n'
+                     '};\n')
+              if old in s:
+                  s = s.replace(old, new, 1)
+                  open(p, 'w').write(s)
+                  print('mmc/core/core.h: added cache_enabled op to mmc_bus_ops (CAF layout)')
+              else:
+                  print('mmc/core/core.h: WARN anchor still not found')
+          PYEOF
+
       - name: Build patched tree (compile probe)
         timeout-minutes: 290
         shell: bash
